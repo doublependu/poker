@@ -1,0 +1,425 @@
+// Card faces and the back, drawn with Canvas2D. Classic layout (corner indices, the standard pip patterns), original court cards: robot
+// royalty with mirrored halves, like a traditional deck, drawn from shapes in code. The back carries the maize.live logo, drawn from
+// its own path, with "Maize.Live" and "by Man & Bot" under it in smaller type.
+
+import { RANKS } from '../poker/cards.js';
+
+export const FONT = 'CardFont, "Overpass", system-ui, sans-serif';
+
+// Suit shapes in a 100 × 100 box, y down
+const SUIT_PATHS = [
+  // clubs: three lobes and a flared stem
+  (p) => {
+    p.moveTo(71, 28); p.arc(50, 28, 21, 0, Math.PI * 2);
+    p.moveTo(48, 60); p.arc(27, 60, 21, 0, Math.PI * 2);
+    p.moveTo(94, 60); p.arc(73, 60, 21, 0, Math.PI * 2);
+    p.moveTo(50, 45); p.bezierCurveTo(52, 74, 57, 90, 68, 98); p.lineTo(32, 98); p.bezierCurveTo(43, 90, 48, 74, 50, 45); p.closePath();
+  },
+  // diamonds
+  (p) => { p.moveTo(50, 2); p.quadraticCurveTo(68, 30, 90, 50); p.quadraticCurveTo(68, 70, 50, 98); p.quadraticCurveTo(32, 70, 10, 50); p.quadraticCurveTo(32, 30, 50, 2); p.closePath(); },
+  // hearts
+  (p) => {
+    p.moveTo(50, 94); p.bezierCurveTo(22, 70, 3, 50, 3, 30); p.bezierCurveTo(3, 13, 15, 4, 29, 4); p.bezierCurveTo(40, 4, 47, 11, 50, 20);
+    p.bezierCurveTo(53, 11, 60, 4, 71, 4); p.bezierCurveTo(85, 4, 97, 13, 97, 30); p.bezierCurveTo(97, 50, 78, 70, 50, 94); p.closePath();
+  },
+  // spades
+  (p) => {
+    p.moveTo(50, 3); p.bezierCurveTo(78, 32, 97, 47, 97, 64); p.bezierCurveTo(97, 78, 87, 87, 74, 87); p.bezierCurveTo(64, 87, 57, 82, 53, 74);
+    p.bezierCurveTo(55, 86, 59, 93, 68, 98); p.lineTo(32, 98); p.bezierCurveTo(41, 93, 45, 86, 47, 74); p.bezierCurveTo(43, 82, 36, 87, 26, 87);
+    p.bezierCurveTo(13, 87, 3, 78, 3, 64); p.bezierCurveTo(3, 47, 22, 32, 50, 3); p.closePath();
+  }
+];
+
+const suitPath = SUIT_PATHS.map((make) => { const p = new Path2D(); make(p); return p; });
+
+export const COLORS = {
+  two: ['#151515', '#c8202f', '#c8202f', '#151515'],
+  four: ['#1f7a35', '#1f58b8', '#c8202f', '#151515']
+};
+
+/** One suit symbol centred at (x, y), `size` px tall, upside down if `flip` */
+export function drawPip(ctx, suit, x, y, size, color, flip = false) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (flip) ctx.rotate(Math.PI);
+  ctx.scale(size / 100, size / 100);
+  ctx.translate(-50, -50);
+  ctx.fillStyle = color;
+  ctx.fill(suitPath[suit]);
+  ctx.restore();
+}
+
+// Pip layouts: [column (-1 left, 0 centre, 1 right), row 0-1 from the top]
+const PIPS = {
+  2: [[0, 0], [0, 1]],
+  3: [[0, 0], [0, 0.5], [0, 1]],
+  4: [[-1, 0], [1, 0], [-1, 1], [1, 1]],
+  5: [[-1, 0], [1, 0], [0, 0.5], [-1, 1], [1, 1]],
+  6: [[-1, 0], [1, 0], [-1, 0.5], [1, 0.5], [-1, 1], [1, 1]],
+  7: [[-1, 0], [1, 0], [0, 0.25], [-1, 0.5], [1, 0.5], [-1, 1], [1, 1]],
+  8: [[-1, 0], [1, 0], [0, 0.25], [-1, 0.5], [1, 0.5], [0, 0.75], [-1, 1], [1, 1]],
+  9: [[-1, 0], [1, 0], [-1, 1 / 3], [1, 1 / 3], [0, 0.5], [-1, 2 / 3], [1, 2 / 3], [-1, 1], [1, 1]],
+  10: [[-1, 0], [1, 0], [0, 1 / 6], [-1, 1 / 3], [1, 1 / 3], [-1, 2 / 3], [1, 2 / 3], [0, 5 / 6], [-1, 1], [1, 1]]
+};
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** The face of `card` (0-51) on a w × h canvas */
+export function drawFace(ctx, card, w, h, { fourColor = false } = {}) {
+  const rank = card >> 2, suit = card & 3;
+  const color = (fourColor ? COLORS.four : COLORS.two)[suit];
+  ctx.save();
+  ctx.clearRect(0, 0, w, h);
+  // Paper: warm white, a touch darker at the very edge
+  const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.2, w / 2, h / 2, h * 0.75);
+  g.addColorStop(0, '#fdfbf5');
+  g.addColorStop(1, '#efe9db');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  // Corner indices
+  const label = rank === 8 ? '10' : RANKS[rank];
+  const indexH = h * 0.125;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  for (const flip of [false, true]) {
+    ctx.save();
+    if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
+    const cx = w * 0.115;
+    ctx.font = `700 ${indexH}px ${FONT}`;
+    if (label === '10') {
+      ctx.save();
+      ctx.translate(cx, h * 0.135);
+      ctx.scale(0.78, 1);
+      ctx.fillText('10', 0, 0);
+      ctx.restore();
+    } else {
+      ctx.fillText(label, cx, h * 0.135);
+    }
+    drawPip(ctx, suit, cx, h * 0.205, w * 0.11, color);
+    ctx.restore();
+  }
+  if (rank <= 8) drawPips(ctx, rank + 2, suit, w, h, color);
+  else if (rank === 12) drawAce(ctx, suit, w, h, color);
+  else drawCourt(ctx, rank, suit, w, h, color);
+  ctx.restore();
+}
+
+function drawPips(ctx, n, suit, w, h, color) {
+  const size = w * (n >= 9 ? 0.185 : 0.2);
+  const top = h * 0.2, bottom = h * 0.8;
+  for (const [col, row] of PIPS[n]) {
+    const x = w / 2 + col * w * 0.2;
+    const y = top + row * (bottom - top);
+    drawPip(ctx, suit, x, y, size, color, row > 0.5);
+  }
+}
+
+function drawAce(ctx, suit, w, h, color) {
+  const big = suit === 3 ? 0.5 : 0.36;
+  if (suit === 3) {
+    // The ace of spades gets a ring of fine lines, as decks traditionally decorate it
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30, 30, 30, .55)';
+    ctx.lineWidth = Math.max(1, w * 0.006);
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(w / 2, h / 2, w * (0.33 + i * 0.025), w * (0.33 + i * 0.025), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  drawPip(ctx, suit, w / 2, h / 2, w * big, color);
+}
+
+// Court cards: robot royalty. The top half is drawn, then turned round for the bottom, as a double-ended card is.
+const GOLD = '#d8a521', GOLD_DARK = '#8f6a10', FACE = '#e9e1cd', LINE = '#2a2620';
+
+function drawCourt(ctx, rank, suit, w, h, color) {
+  const fx = w * 0.2, fy = h * 0.15, fw = w * 0.6, fh = h * 0.7;
+  ctx.save();
+  // Frame
+  ctx.fillStyle = '#f6efde';
+  ctx.fillRect(fx, fy, fw, fh);
+  for (const flip of [false, true]) {
+    ctx.save();
+    if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
+    ctx.beginPath();
+    ctx.rect(fx, fy, fw, fh / 2);
+    ctx.clip();
+    drawRoyal(ctx, rank, suit, fx, fy, fw, fh / 2, color);
+    ctx.restore();
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, w * 0.012);
+  ctx.strokeRect(fx, fy, fw, fh);
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = Math.max(1, w * 0.005);
+  ctx.strokeRect(fx + w * 0.015, fy + w * 0.015, fw - w * 0.03, fh - w * 0.03);
+  // The divide between the halves
+  ctx.beginPath();
+  ctx.moveTo(fx, h / 2);
+  ctx.lineTo(fx + fw, h / 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, w * 0.006);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawRoyal(ctx, rank, suit, x, y, w, h, color) {
+  const u = w / 100; // drawing units across the frame
+  const cx = x + w / 2;
+  const lw = Math.max(1, u * 0.9);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = LINE;
+  // Background pattern: fine diagonal lattice in the suit colour
+  ctx.save();
+  ctx.globalAlpha = 0.12;
+  ctx.strokeStyle = color;
+  for (let i = -10; i < 20; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x + i * 9 * u, y);
+    ctx.lineTo(x + i * 9 * u + h, y + h);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Shoulders and robe: a trapezoid in the suit colour with gold trim and rivets
+  const sy = y + h * 0.66;
+  ctx.beginPath();
+  ctx.moveTo(cx - 40 * u, y + h + 2);
+  ctx.lineTo(cx - 30 * u, sy);
+  ctx.quadraticCurveTo(cx, sy - 10 * u, cx + 30 * u, sy);
+  ctx.lineTo(cx + 40 * u, y + h + 2);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 30 * u, sy + 6 * u);
+  ctx.quadraticCurveTo(cx, sy - 4 * u, cx + 30 * u, sy + 6 * u);
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = lw * 2.2;
+  ctx.stroke();
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = LINE;
+  ctx.fillStyle = GOLD;
+  for (const k of [-20, -10, 0, 10, 20]) {
+    ctx.beginPath();
+    ctx.arc(cx + k * u, sy + 12 * u + Math.abs(k) * 0.05 * u, 1.8 * u, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Neck
+  ctx.fillStyle = '#b8b2a2';
+  ctx.fillRect(cx - 6 * u, sy - 12 * u, 12 * u, 8 * u);
+  ctx.strokeRect(cx - 6 * u, sy - 12 * u, 12 * u, 8 * u);
+  // Head: a rounded box
+  const hw = 34 * u, hh = 26 * u, hx = cx - hw / 2, hy = sy - 12 * u - hh;
+  roundRect(ctx, hx, hy, hw, hh, 5 * u);
+  ctx.fillStyle = FACE;
+  ctx.fill();
+  ctx.stroke();
+  // Eyes: two LEDs in the suit colour, with a highlight
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(cx + side * 8 * u, hy + hh * 0.42, 4 * u, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + side * 8 * u - 1.3 * u, hy + hh * 0.42 - 1.3 * u, 1.2 * u, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+  }
+  // Mouth: a speaker grille
+  ctx.beginPath();
+  for (let i = -2; i <= 2; i++) {
+    ctx.moveTo(cx + i * 3.2 * u, hy + hh * 0.7);
+    ctx.lineTo(cx + i * 3.2 * u, hy + hh * 0.86);
+  }
+  ctx.stroke();
+  // Headwear: a crown for the king, a tiara and antenna for the queen, a cap with a feather for the jack
+  const top = hy;
+  ctx.fillStyle = GOLD;
+  if (rank === 11) {
+    ctx.beginPath();
+    ctx.moveTo(hx - 2 * u, top + 2 * u);
+    const spikes = 5;
+    for (let i = 0; i <= spikes; i++) {
+      const px = hx - 2 * u + ((hw + 4 * u) * i) / spikes;
+      ctx.lineTo(px, top - (i % 2 === 0 ? 16 : 8) * u);
+      if (i < spikes) ctx.lineTo(px + ((hw + 4 * u) / spikes) / 2, top - 4 * u);
+    }
+    ctx.lineTo(hx + hw + 2 * u, top + 2 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    for (const k of [-1, 0, 1]) { ctx.beginPath(); ctx.arc(cx + k * 11 * u, top - 3 * u, 2.2 * u, 0, Math.PI * 2); ctx.fill(); }
+    // Sceptre on the right
+    ctx.strokeStyle = GOLD_DARK;
+    ctx.lineWidth = lw * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 26 * u, y + h);
+    ctx.lineTo(cx + 34 * u, y + h * 0.18);
+    ctx.stroke();
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = LINE;
+    drawPip(ctx, suit, cx + 34.5 * u, y + h * 0.14, 11 * u, color);
+  } else if (rank === 10) {
+    ctx.beginPath();
+    ctx.moveTo(hx, top + 1 * u);
+    ctx.quadraticCurveTo(cx, top - 12 * u, hx + hw, top + 1 * u);
+    ctx.lineTo(hx + hw - 3 * u, top + 3 * u);
+    ctx.quadraticCurveTo(cx, top - 6 * u, hx + 3 * u, top + 3 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Antenna with a gem
+    ctx.beginPath();
+    ctx.moveTo(cx, top - 6 * u);
+    ctx.lineTo(cx, top - 16 * u);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, top - 18 * u, 3 * u, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.stroke();
+    // A flower in the hand
+    const fxp = cx - 28 * u, fyp = y + h * 0.42;
+    ctx.strokeStyle = '#2f7d3b';
+    ctx.lineWidth = lw * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(fxp, fyp);
+    ctx.lineTo(fxp + 4 * u, y + h);
+    ctx.stroke();
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = LINE;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(fxp + Math.cos(a) * 4 * u, fyp + Math.sin(a) * 4 * u, 3 * u, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(fxp, fyp, 2.4 * u, 0, Math.PI * 2);
+    ctx.fillStyle = GOLD;
+    ctx.fill();
+  } else {
+    // Jack: a flat cap with a feather
+    ctx.beginPath();
+    ctx.moveTo(hx - 4 * u, top + 3 * u);
+    ctx.quadraticCurveTo(cx, top - 12 * u, hx + hw + 4 * u, top + 3 * u);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(hx + hw - 2 * u, top - 2 * u);
+    ctx.quadraticCurveTo(hx + hw + 14 * u, top - 18 * u, hx + hw + 4 * u, top - 26 * u);
+    ctx.quadraticCurveTo(hx + hw + 2 * u, top - 12 * u, hx + hw - 2 * u, top - 2 * u);
+    ctx.fillStyle = GOLD;
+    ctx.fill();
+    ctx.stroke();
+    // A gear held up on the left
+    const gx = cx - 30 * u, gy = y + h * 0.4, r = 7 * u;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const rr = i % 2 ? r : r * 1.3;
+      ctx.lineTo(gx + Math.cos(a) * rr, gy + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = GOLD;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(gx, gy, r * 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#f6efde';
+    ctx.fill();
+    ctx.stroke();
+  }
+  // A small suit symbol in the frame's corner
+  drawPip(ctx, suit, x + 10 * u, y + 10 * u, 11 * u, color);
+}
+
+// The maize.live favicon: a rounded square, an M, a dot (viewBox 0 0 64 64)
+const LOGO_M = new Path2D('M4 60V4H22L32 18 42 4H60V60H48V16H36V36H28V16H16V60Z');
+
+export function drawLogo(ctx, x, y, size, { plate = true } = {}) {
+  ctx.save();
+  ctx.translate(x - size / 2, y - size / 2);
+  ctx.scale(size / 64, size / 64);
+  if (plate) {
+    roundRect(ctx, 0, 0, 64, 64, 10);
+    ctx.fillStyle = '#06190b';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(92, 185, 71, .55)';
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#5cb947';
+  ctx.fill(LOGO_M);
+  ctx.beginPath();
+  ctx.arc(40, 48, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffd23f';
+  ctx.fill();
+  ctx.restore();
+}
+
+/** The back: a white border round a dark green field of maize kernels, the logo in the middle, and the two lines under it */
+export function drawBack(ctx, w, h) {
+  ctx.save();
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#f4f0e4';
+  ctx.fillRect(0, 0, w, h);
+  const m = w * 0.05;
+  roundRect(ctx, m, m, w - 2 * m, h - 2 * m, w * 0.035);
+  ctx.fillStyle = '#06190b';
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // A lattice of maize kernels
+  const step = w * 0.072;
+  for (let row = 0, y = m; y < h; row++, y += step * 0.86) {
+    for (let x = m + (row % 2 ? step / 2 : 0); x < w; x += step) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, step * 0.3, step * 0.36, 0, 0, Math.PI * 2);
+      ctx.fillStyle = (row + Math.round(x / step)) % 3 === 0 ? 'rgba(255, 210, 63, .16)' : 'rgba(92, 185, 71, .14)';
+      ctx.fill();
+    }
+  }
+  // A soft glow behind the logo
+  const glow = ctx.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, w * 0.45);
+  glow.addColorStop(0, 'rgba(6, 25, 11, .95)');
+  glow.addColorStop(1, 'rgba(6, 25, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+  // A thin gold rule inside the field
+  roundRect(ctx, m * 1.7, m * 1.7, w - 3.4 * m, h - 3.4 * m, w * 0.025);
+  ctx.lineWidth = Math.max(1, w * 0.006);
+  ctx.strokeStyle = 'rgba(255, 210, 63, .5)';
+  ctx.stroke();
+  // The logo, 45% of the card's width
+  drawLogo(ctx, w / 2, h * 0.4, w * 0.45);
+  // The two lines, smaller than the logo: cap heights about 7% and 5% of the card's width
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#ffd23f';
+  ctx.font = `700 ${w * 0.1}px ${FONT}`;
+  ctx.fillText('Maize.Live', w / 2, h * 0.7);
+  ctx.fillStyle = '#9fdc8c';
+  ctx.font = `700 ${w * 0.072}px ${FONT}`;
+  ctx.fillText('by Man & Bot', w / 2, h * 0.775);
+  ctx.restore();
+}

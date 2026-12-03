@@ -1,0 +1,41 @@
+{
+  "name": "living-room-poker",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vite build --mode single && node tools/check-budget.mjs && node tools/check-dist.mjs",
+    "preview": "vite preview",
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "bake": "node tools/bake-preflop.mjs",
+    "sim": "node tools/sim.mjs",
+    "play": "node tools/play/run.mjs",
+    "balance": "node tools/play/balance.mjs",
+    "viewports": "node tools/play/viewports.mjs",
+    "perf": "node tools/perf.mjs",
+    "loadtime": "node tools/loadtime.mjs",
+    "mp": "node tools/play/mp.mjs",
+    "deploy": "node tools/predeploy.mjs && npm run build && wrangler deploy",
+    "lessons": "node tools/play/lessons.mjs",
+    "look": "node tools/play/look.mjs"
+  },
+  "dependencies": {
+    "@p3p2/client": "0.2.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1",
+    "vite-plugin-singlefile": "^2.3.4",
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261129.1": true
+  }
+}
