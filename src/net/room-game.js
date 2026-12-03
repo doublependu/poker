@@ -3,7 +3,7 @@
 // cards to that player alone (sendEach, AES-GCM), turns the board, shows hands at showdown, and runs the robots. Anyone may log a timeout
 // once a player's clock has run out by the server's time, or void a hand whose dealer has gone quiet.
 
-import { netApply, createNet, sanitize, places, seatOf, waitingOnDealer, VOID_MS } from './state.js';
+import { netApply, createNet, sanitize, places, seatOf, waitingOnDealer, waitingFor, nextHandAt, VOID_MS } from './state.js';
 import { commitDeck, opens } from './commit.js';
 import { myKeys, sharedKey, seal, unseal } from './seal.js';
 import { legalMoves, potTotal, canMuck } from '../poker/table.js';
@@ -19,7 +19,6 @@ import { chipsText } from '../ui/labels.js';
 import { loadSettings } from '../save.js';
 
 const DEAL_STORE = 'poker-net-deal';
-const BETWEEN_MS = 4500;
 
 /** A colour for a person, from their player id */
 export function colorFor(pid) {
@@ -95,7 +94,7 @@ export class RoomGame {
     if (!this.ready || entry.replayed) return;
     const seat = seatOf(this.net, this.pid);
     if (seat !== this.mySeat || (op.t === 'screen' && entry.pid === this.pid)) { this.relayout(); return; }
-    // Someone else sat down or left, or a robot joined: the figures in the chairs
+    // Someone else sat down or left, or a robot joined: the cushions' colours
     if (op.t === 'seat' || op.t === 'leave' || op.t === 'bot') this.names();
     this.present(r.events, before.table, this.net.table);
     this.changed();
@@ -108,8 +107,11 @@ export class RoomGame {
     this.chain = this.chain.then(async () => {
       if (this.stopped) return;
       const no = state.hand?.no;
+      const starts = events.some((e) => e.type === 'handStart');
+      if (starts && this.app.actions.mode === 'result') this.app.actions.hide();
       await this.presenter.present(events, { state, before, myHole: no ? this.holes[no] ?? null : null, noShuffle: loadSettings().shuffle === 'off' });
-      if (events.some((e) => e.type === 'handStart') && this.holes[no]) await this.view.receiveMine(this.holes[no]);
+      if (starts && this.holes[no]) await this.view.receiveMine(this.holes[no]);
+      if (events.some((e) => e.type === 'handEnd')) this.afterShowdown(state);
     }).catch((error) => console.warn('present', error)).finally(() => { this.queued--; this.tick(); });
   }
 
@@ -131,22 +133,72 @@ export class RoomGame {
     if (h && h.phase !== 'done' && this.net.hand) this.view.layHand(t, this.holes[h.no] ?? null, this.net.hand.order);
     this.names();
     this.presenter.refresh(t);
+    this.view.pillows.setClosed(screen);
     this.app.stage.setView(screen ? 'top' : 'table');
     this.view.labels.place();
     this.changed();
   }
 
   names() {
-    const robots = {}, people = {};
+    const colors = {};
     for (const [seat, id] of Object.entries(this.net.bots)) {
       const r = robotById(id);
-      if (r) { robots[seat] = r; this.presenter.colors[seat] = r.look.body; }
+      if (r) { colors[seat] = r.look.body; this.presenter.colors[seat] = r.look.body; }
     }
     for (const [seat, pid] of Object.entries(this.net.owners)) {
-      people[seat] = { color: colorFor(pid) };
+      colors[seat] = colorFor(pid);
+      this.presenter.colors[seat] = colors[seat];
       this.presenter.tags[seat] = this.away(pid) ? 'away' : '';
     }
-    this.app.figures?.seat(robots, people);
+    this.app.view.pillows.colour(colors);
+  }
+
+  /** The player ids with a page here */
+  present() {
+    return new Set(this.room.members.filter((m) => m.state === 'here').map((m) => m.pid));
+  }
+
+  /**
+   * After a showdown: the result card. A player with chips gets Next hand, which logs `ready`; the table screen and anyone watching see
+   * who the table is waiting for. With "Carry on" set, ready goes by itself after a moment.
+   */
+  afterShowdown(state) {
+    const h = state.hand;
+    if (!h?.result || h.result.byFolds || h.voided || this.stopped || this.net.table.hand?.no !== h.no) return;
+    const { lines, why } = this.presenter.outcome(state, this.holes[h.no] ?? null);
+    const me = this.mySeat >= 0 ? state.seats[this.mySeat] : null;
+    const canReady = !!me && me.stack > 0 && !me.out && this.net.screen !== this.pid;
+    const delta = this.mySeat >= 0 && h.inHand[this.mySeat] ? (me?.stack ?? 0) - h.start[this.mySeat] : null;
+    this.resultNo = h.no;
+    const settings = loadSettings();
+    if (canReady && settings.afterShowdown === 'carry') setTimeout(() => this.sendReady(h.no), 3000);
+    // Busted: Rebuy in place of Next hand (the hand after goes on without you)
+    const rebuy = !!me && me.stack === 0 && this.net.settings.rebuy && this.net.screen !== this.pid;
+    const buttons = canReady ? null : rebuy ? [[`Rebuy ${chipsText(this.net.settings.buyIn)}`, 'rebuy', true]] : [];
+    const pending = this.app.actions.showResult({ lines, delta, why: settings.hints ? why : null, buttons, note: this.waitText() });
+    pending.then((v) => {
+      if (v === 'rebuy') { this.room.log.submit({ t: 'rebuy', seat: this.mySeat }); return; }
+      if (v !== 'next') return;
+      this.sendReady(h.no);
+      // Still waiting on others: say so
+      if (!this.stopped && this.net.table.hand?.no === h.no) this.app.actions.showResult({ lines: [], buttons: [], note: this.waitText() });
+    });
+  }
+
+  sendReady(no) {
+    const hand = this.net.hand;
+    if (this.stopped || this.mySeat < 0 || hand?.no !== no || !hand.done || hand.ready?.includes(this.mySeat)) return;
+    this.submit({ t: 'ready', no, seat: this.mySeat }, `ready${no}`);
+  }
+
+  /** 'Waiting for Bo and Cy · 14 s', leaving yourself out */
+  waitText() {
+    const seats = waitingFor(this.net, this.present()).filter((s) => s !== this.mySeat);
+    if (!seats.length || !this.net.running) return null;
+    const names = seats.map((s) => this.net.table.seats[s]?.name ?? `Seat ${s + 1}`);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    const left = Math.max(0, Math.ceil((nextHandAt(this.net, this.present()) - this.room.now()) / 1000));
+    return `Waiting for ${list} · ${left} s`;
   }
 
   away(pid) {
@@ -197,6 +249,7 @@ export class RoomGame {
     const t = this.net.table, h = t.hand;
     const live = h && h.phase !== 'done';
     const now = this.room.now();
+    if (this.app.actions.mode === 'result' && this.resultNo === h?.no) this.app.actions.setNote(this.waitText());
     // Your turn
     if (live && h.phase === 'bet' && h.toAct === this.mySeat && this.mySeat >= 0 && !this.queued) this.myTurn();
     else if (this.asking && (!live || h.toAct !== this.mySeat || h.no !== this.asking.no)) this.cancelAsk();
@@ -234,7 +287,7 @@ export class RoomGame {
         if (empty >= 0 && robot) { this.submit({ t: 'bot', seat: empty, robot: robot.id }, `bot${empty}`); return; }
       }
       const ready = t.seats.filter((p) => p && p.stack > 0 && !p.out).length;
-      if (ready < 2 || now < this.net.lastTs + BETWEEN_MS) return;
+      if (ready < 2 || now < nextHandAt(this.net, this.present())) return;
       const no = t.handNo + 1;
       if (this.dealing?.no !== no) {
         const deck = shuffledDeck(this.rng);
@@ -273,11 +326,9 @@ export class RoomGame {
     const cards = places(this.net.hand.order).holes[seat].map((p) => this.dealing.deck[p]);
     const view = viewFor(this.net.table, seat, cards);
     this.presenter.refresh(this.net.table, { thinking: seat });
-    this.app.figures?.thinking(seat, true);
     const est = await this.brain.estimate(view, 'normal');
     const d = this.brain.decide(view, persona, 'normal', est, {});
     await new Promise((r) => setTimeout(r, Math.min(2500, d.think * 1000)));
-    this.app.figures?.thinking(seat, false);
     if (this.stopped || this.net.table.hand?.no !== h.no || this.net.table.hand.toAct !== seat) return;
     this.room.log.submit({ t: 'act', no: h.no, seat, move: d.move, to: d.to });
   }
@@ -376,7 +427,7 @@ export class RoomGame {
     const t = this.net.table, h = t.hand, live = h && h.phase !== 'done';
     const inHand = live && this.mySeat >= 0 && h.inHand[this.mySeat] && !h.folded[this.mySeat];
     if (a.mode === 'pre' && !inHand) a.clearPre();
-    if (a.mode === 'turn' || a.mode === 'pre') return;
+    if (a.mode === 'turn' || a.mode === 'pre' || a.mode === 'result') return;
     const me = this.mySeat >= 0 ? t.seats[this.mySeat] : null;
     const buttons = [];
     if (this.net.screen === this.pid) {
@@ -422,6 +473,7 @@ export class RoomGame {
     setViewSeat(0);
     this.view.me = 0;
     this.view.labels.me = 0;
+    this.view.pillows.setClosed(false);
     try { this.room.leave(); } catch { /* already gone */ }
   }
 

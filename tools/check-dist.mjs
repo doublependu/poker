@@ -3,10 +3,10 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
-const single = join(dist, 'living-room-poker.html');
+const single = join(dist, 'home-poker.html');
 const fail = (msg) => { console.error(`check-dist: ${msg}`); process.exitCode = 1; };
 if (!existsSync(join(dist, 'index.html'))) fail('no dist/index.html');
-if (!existsSync(single)) fail('no dist/living-room-poker.html');
+if (!existsSync(single)) fail('no dist/home-poker.html');
 else {
   const text = readFileSync(single, 'utf8');
   const site = readFileSync(join(dist, 'index.html'), 'utf8');

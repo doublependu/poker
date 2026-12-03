@@ -60,8 +60,12 @@ export function createSound() {
   }
 
   const SOUNDS = {
-    deal: (at) => burst({ at, freq: 3200, q: 0.8, gain: 0.25, decay: 0.05 }),
     flip: (at) => burst({ at, freq: 2400, q: 0.7, gain: 0.2, decay: 0.07 }),
+    // The shows: a grain per riffle clump, a whoosh for the wash and the spring, a snap when the deck squares, a flick per card
+    grain: (at) => { for (let i = 0; i < 3; i++) burst({ at: at + i * 0.012, freq: 2500 + Math.random() * 1600, q: 1.6, gain: 0.09, decay: 0.018 }); },
+    whoosh: (at) => burst({ at, duration: 0.6, freq: 700, q: 0.5, gain: 0.16, decay: 0.5 }),
+    snap: (at) => { burst({ at, freq: 1700, q: 1.1, gain: 0.32, decay: 0.035 }); burst({ at, freq: 260, q: 0.8, gain: 0.3, type: 'lowpass', decay: 0.06 }); },
+    flick: (at) => burst({ at, freq: 3800, q: 1, gain: 0.16, decay: 0.03 }),
     riffle: (at) => { for (let i = 0; i < 40; i++) burst({ at: at + i * 0.02 + Math.random() * 0.008, freq: 2600 + Math.random() * 1400, q: 1.5, gain: 0.1, decay: 0.02 }); },
     chip: () => { burst({ freq: 4200, q: 6, gain: 0.35, decay: 0.03 }); burst({ at: 0.05, freq: 3600, q: 6, gain: 0.25, decay: 0.03 }); },
     chips: () => { for (let i = 0; i < 6; i++) burst({ at: i * 0.035 + Math.random() * 0.02, freq: 3400 + Math.random() * 1500, q: 5, gain: 0.25, decay: 0.03 }); },

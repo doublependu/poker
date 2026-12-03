@@ -1,5 +1,5 @@
 {
-  "name": "living-room-poker",
+  "name": "home-poker",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -19,7 +19,8 @@
     "mp": "node tools/play/mp.mjs",
     "deploy": "node tools/predeploy.mjs && npm run build && wrangler deploy",
     "lessons": "node tools/play/lessons.mjs",
-    "look": "node tools/play/look.mjs"
+    "look": "node tools/play/look.mjs",
+    "reel": "node tools/play/reel.mjs"
   },
   "dependencies": {
     "@p3p2/client": "0.2.0",

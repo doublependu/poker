@@ -80,7 +80,7 @@ export class OfflineGame {
     }
     this.view.syncChips(this.state);
     this.presenter.refresh(this.state);
-    this.app.figures?.seat(this.robots);
+    this.app.view.pillows.colour(Object.fromEntries(Object.entries(this.robots).map(([seat, r]) => [seat, r.look.body])));
   }
 
   robotBuyIn() {
@@ -179,7 +179,6 @@ export class OfflineGame {
     const persona = this.robots[seat];
     const view = viewFor(this.state, seat, this.dealer.hole(seat));
     this.presenter.refresh(this.state, { thinking: seat });
-    this.app.figures?.thinking(seat, true);
     // Pre-actions for you while robots think
     const h = this.state.hand;
     if (h.inHand[this.me] && !h.folded[this.me] && !h.allIn[this.me]) this.app.actions.showPre(h.bets[this.me] >= h.currentBet);
@@ -189,7 +188,6 @@ export class OfflineGame {
     const spent = (performance.now() - started) / 1000;
     await sleep(Math.max(0, d.think * speedScale() * (this.fast ? 0.15 : 1) - spent));
     await this.gate();
-    this.app.figures?.thinking(seat, false);
     if (this.stopped) return;
     const action = { type: 'act', seat, move: d.move, to: d.to };
     const check = apply(this.state, action);
@@ -200,13 +198,37 @@ export class OfflineGame {
   async betweenHands() {
     const h = this.state.hand;
     if (h && h.phase === 'done') {
-      await this.presenter.endHandCamera();
       this.afterHand(h);
-      await wait(this.fast ? 0.1 : 1.1);
+      // After a showdown the camera holds its frame and the result card waits for Next hand; a hand won by folds carries on
+      this.outcomeShown = this.waitsForNext(h);
+      if (this.outcomeShown) await this.resultCard(h);
+      else await wait(this.fast ? 0.1 : 1.1);
+      await this.presenter.endHandCamera();
     }
     if (this.stopped) return false;
     if (this.mode === 'cash') return this.cashBetween();
     return this.sngBetween();
+  }
+
+  waitsForNext(h) {
+    if (!h.result || h.result.byFolds || h.voided || this.stopped || this.fast) return false;
+    if (!this.practice && loadSettings().afterShowdown === 'carry') return false;
+    // Busted at a cash table (Rebuy and Leave come next) or out of a sit & go (the results screen): no Next hand
+    const me = this.state.seats[this.me];
+    return !!this.practice || (me && me.stack > 0);
+  }
+
+  /** The result card: the outcome, your result, Next hand; Why? with hints on, and the explanation by itself in practice hands */
+  async resultCard(h) {
+    const { lines, why } = this.presenter.outcome(this.state, this.myHole());
+    const delta = h.inHand[this.me] ? (this.state.seats[this.me]?.stack ?? 0) - h.start[this.me] : null;
+    let note = null;
+    if (this.mode === 'sng') {
+      const level = Math.min(SNG.levels.length - 1, Math.floor(this.handsPlayed / SNG.handsPerLevel));
+      if (level !== this.level) note = `Blinds go up next hand: ${SNG.levels[level].map(chipsText).join(' / ')}`;
+    }
+    const explain = this.practice || loadSettings().hints;
+    await this.app.actions.showResult({ lines, delta, why: explain ? why : null, whyOpen: !!this.practice, note });
   }
 
   afterHand(h) {
@@ -277,13 +299,21 @@ export class OfflineGame {
       return true;
     }
     const canRebuy = this.save.bankroll >= t.min;
-    const choice = await new Promise((resolve) => {
-      this.app.actions.showButtons([
-        ...(canRebuy ? [[`Rebuy ${chipsText(t.min)}`, () => resolve('rebuy'), true]] : []),
-        ['Leave table', () => resolve('leave'), !canRebuy]
-      ]);
-      this.hooks?.busted?.(resolve);
-    });
+    // Busted at a showdown: the result card, with Rebuy and Leave in place of Next hand
+    const h = this.state.hand;
+    const out = !this.outcomeShown && h?.result && !h.result.byFolds ? this.presenter.outcome(this.state, this.myHole()) : null;
+    const choice = out?.lines.length
+      ? await this.app.actions.showResult({
+        lines: out.lines, delta: (this.state.seats[this.me]?.stack ?? 0) - h.start[this.me],
+        why: loadSettings().hints ? out.why : null,
+        buttons: [...(canRebuy ? [[`Rebuy ${chipsText(t.min)}`, 'rebuy', true]] : []), ['Leave table', 'leave', !canRebuy]]
+      })
+      : await new Promise((resolve) => {
+        this.app.actions.showButtons([
+          ...(canRebuy ? [[`Rebuy ${chipsText(t.min)}`, () => resolve('rebuy'), true]] : []),
+          ['Leave table', () => resolve('leave'), !canRebuy]
+        ]);
+      });
     this.app.actions.hide();
     if (choice === 'rebuy' && !this.stopped) {
       this.save.bankroll -= t.min;

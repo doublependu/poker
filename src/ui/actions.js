@@ -1,5 +1,6 @@
 // The action bar: Fold / Check or Call n / Bet or Raise to n, a slider with ½ pot, ⅔ pot, pot and all-in presets, and while you wait,
-// pre-actions (check/fold, call any). Keys: F folds, C checks or calls, R raises, arrows or the wheel adjust, Enter confirms.
+// pre-actions (check/fold, call any). Keys: F folds, C checks or calls, R raises, arrows or the wheel adjust, Enter confirms. After a
+// showdown the same place holds the result card: who won what, your result, Next hand (Enter, Space or N) and, with hints, Why?.
 
 import { h } from './dom.js';
 import { chipsText } from './labels.js';
@@ -21,6 +22,8 @@ export class ActionBar {
   }
 
   hide() {
+    // A result card taken away (leaving the table) lets its game go on to stop
+    if (this.resolveResult) { const r = this.resolveResult; this.resolveResult = null; r('hidden'); }
     this.el.hidden = true;
     this.el.replaceChildren();
     this.legal = null;
@@ -122,6 +125,42 @@ export class ActionBar {
     if (this.mode === 'pre') this.hide();
   }
 
+  /**
+   * The result card. `lines`: one per pot; `delta`: your result for the hand (null if you weren't in it); `why`: the explanation's
+   * sentences (a Why? button shows them, or they show at once with `whyOpen`); `buttons`: [label, value, primary] in place of Next hand;
+   * `note`: a line under the outcome. Resolves with 'next' or a button's value.
+   */
+  showResult({ lines, delta = null, why = null, whyOpen = false, buttons = null, note = null }) {
+    this.mode = 'result';
+    const whyBox = why?.length ? h('div', { class: 'why', hidden: !whyOpen, 'aria-live': 'polite' }, h('b', {}, 'Why'), ...why.map((l) => h('p', {}, l))) : null;
+    const done = new Promise((resolve) => { this.resolveResult = resolve; });
+    const pick = (value) => { const r = this.resolveResult; this.resolveResult = null; this.hide(); r?.(value); };
+    const row = (buttons ?? [['Next hand', 'next', true]]).map(([label, value, primary]) => h('button', {
+      class: `act-btn ${primary ? 'raise' : 'call'}`, onclick: () => pick(value), 'data-result': value, ...(value === 'next' ? { 'data-next': '' } : {})
+    }, label, value === 'next' ? h('small', {}, 'Enter') : null));
+    if (whyBox && !whyOpen) row.unshift(h('button', { class: 'act-btn call why-btn', 'data-why': '', onclick: (e) => { whyBox.hidden = !whyBox.hidden; e.currentTarget.setAttribute('aria-expanded', String(!whyBox.hidden)); } }, 'Why?'));
+    this.el.replaceChildren(h('div', { class: 'result' },
+      h('div', { class: 'outcome' }, ...lines.map((l) => h('p', {}, l)),
+        delta === null ? null : h('p', { class: `delta ${delta >= 0 ? 'win' : 'loss'}` }, `You ${delta >= 0 ? '+' : '−'}${chipsText(Math.abs(delta))}`),
+        note ? h('p', { class: 'note' }, note) : null),
+      whyBox,
+      h('div', { class: 'between' }, row)));
+    this.el.hidden = false;
+    this.resultPick = pick;
+    if (matchMedia('(pointer: fine)').matches) this.el.querySelector('[data-next]')?.focus({ preventScroll: true });
+    return done;
+  }
+
+  /** Changes the result card's note line (the room's 'Waiting for …') */
+  setNote(text) {
+    if (this.mode !== 'result') return;
+    const outcome = this.el.querySelector('.outcome');
+    let note = outcome?.querySelector('.note');
+    if (!text) { note?.remove(); return; }
+    if (!note && outcome) { note = h('p', { class: 'note' }); outcome.append(note); }
+    if (note && note.textContent !== text) note.textContent = text;
+  }
+
   /** Between hands or when out: a row of buttons */
   showButtons(buttons) {
     this.mode = 'buttons';
@@ -131,6 +170,13 @@ export class ActionBar {
 
   key(e) {
     if (e.target?.tagName === 'INPUT' && e.target.type === 'text') return;
+    if (this.mode === 'result' && !e.ctrlKey && !e.metaKey && !e.altKey && this.el.querySelector('[data-next]')) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        this.resultPick?.('next');
+      }
+      return;
+    }
     if (this.mode !== 'turn' || !this.legal || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'f') this.choose({ move: 'fold' });

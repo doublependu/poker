@@ -1,7 +1,7 @@
 // The room's ops: who may do what, commitments that must open, clocks by the server's time, and the sealing round trip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createNet, netApply, places, seatOf, VOID_MS } from '../src/net/state.js';
+import { createNet, netApply, places, seatOf, VOID_MS, BETWEEN_MS, READY_MS, waitingFor, nextHandAt } from '../src/net/state.js';
 import { commitDeck, opens, sha256, hashCard } from '../src/net/commit.js';
 import { shuffledDeck, seededRng } from '../src/poker/deck.js';
 import { legalMoves } from '../src/poker/table.js';
@@ -105,6 +105,64 @@ test('a hand that waits on a quiet dealer can be voided, and every chip goes bac
   net = must(net, { t: 'void', no: h.no }, { pid: B, ts: net.lastTs + VOID_MS });
   assert.equal(net.table.seats[0].stack, 1000);
   assert.equal(net.table.seats[3].stack, 1000);
+});
+
+/** Plays a hand to its end with checks and calls, turning the board and showing both hands */
+function toShowdown(net, deck, salts) {
+  const owner = (s) => (s === 0 ? A : B);
+  for (let guard = 0; guard < 40 && net.table.hand.phase !== 'done'; guard++) {
+    const h = net.table.hand;
+    const pl = places(net.hand.order);
+    if (h.phase === 'bet') {
+      const legal = legalMoves(net.table, h.toAct);
+      net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: legal.check ? 'check' : 'call' }, at(owner(h.toAct)));
+    } else if (h.phase === 'board') {
+      const want = pl.board[h.board.length === 0 ? 0 : h.board.length - 2];
+      net = must(net, { t: 'board', no: h.no, cards: want.map((p) => deck[p]), salts: want.map((p) => salts[p]) }, at(A));
+    } else {
+      const seat = h.phase === 'reveal' ? h.inHand.findIndex((x, i) => x && !h.folded[i] && !h.shown[i]) : h.showOrder[0];
+      const pos = pl.holes[seat];
+      net = must(net, { t: 'show', no: h.no, seat, cards: pos.map((p) => deck[p]), salts: pos.map((p) => salts[p]) }, at(A));
+    }
+  }
+  return net;
+}
+
+test('after a showdown the next hand waits for Next hand from everyone here, or 20 s', () => {
+  let { net, deck, salts } = deal(setup());
+  net = toShowdown(net, deck, salts);
+  const no = net.table.hand.no;
+  assert.equal(net.table.hand.phase, 'done');
+  assert.ok(net.hand.showdown);
+  const end = net.hand.endTs;
+  assert.deepEqual(waitingFor(net).sort(), [0, 3]);
+  assert.equal(nextHandAt(net), end + READY_MS);
+  // Only the seat's owner, only for this hand, once
+  assert.ok(netApply(net, { t: 'ready', no, seat: 3 }, at(A)).error, 'not yours');
+  assert.ok(netApply(net, { t: 'ready', no: no + 1, seat: 0 }, at(A)).error, 'wrong hand');
+  net = must(net, { t: 'ready', no, seat: 0 }, at(A));
+  assert.ok(netApply(net, { t: 'ready', no, seat: 0 }, at(A)).error, 'already ready');
+  assert.deepEqual(waitingFor(net), [3]);
+  assert.equal(nextHandAt(net), end + READY_MS);
+  // Someone who isn't here isn't waited for
+  assert.equal(waitingFor(net, new Set([A])).length, 0);
+  net = must(net, { t: 'ready', no, seat: 3 }, at(B));
+  assert.deepEqual(waitingFor(net), []);
+  assert.ok(nextHandAt(net) < end + READY_MS);
+  assert.ok(nextHandAt(net) >= end + 1500);
+  // The next hand: ready is for the hand that ended, never one in play
+  ({ net } = deal(net));
+  assert.ok(netApply(net, { t: 'ready', no: net.table.hand.no, seat: 0 }, at(A)).error);
+});
+
+test('a hand won by folds waits only the short pause', () => {
+  let { net } = deal(setup());
+  const h = net.table.hand;
+  net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: 'fold' }, at(h.toAct === 0 ? A : B));
+  assert.equal(net.table.hand.phase, 'done');
+  assert.equal(net.hand.showdown, false);
+  assert.deepEqual(waitingFor(net), []);
+  assert.equal(nextHandAt(net), net.hand.endTs + BETWEEN_MS);
 });
 
 test('robots act only through the hand’s dealer', () => {

@@ -1,13 +1,16 @@
 // Name plates, bets and the pot as DOM elements placed from 3D anchors, reprojected only when the camera moves. Text in the DOM stays
-// sharp at any resolution scale, and screen readers can reach it.
+// sharp at any resolution scale, and screen readers can reach it. While zoomed, a seat whose plate would fall off screen gets a small chip
+// at the screen's edge instead, with its name, stack and an arrow towards it.
 
 import { Vector3 } from 'three';
-import { SPOTS, POT, FELT_Y, SEATS, BOARD, CARD_W } from '../table/layout.js';
+import { SPOTS, POT, FELT_Y, SEATS, BOARD, CARD_H, READ_SCALE } from '../table/layout.js';
+import { INDEX_SHARE } from '../cards/faces.js';
 import { RANKS, SUIT_SYMBOLS, rankOf, suitOf, cardWords } from '../poker/cards.js';
 import { loadSettings } from '../save.js';
 
-// Below this many CSS pixels wide, the board's cards are drawn again as flat cards over the table (an upright phone)
-const SMALL_CARD_PX = 36;
+// When a board card's corner index would be under this many CSS pixels tall, the board is drawn again as flat cards over the table (an
+// upright phone, the table screen's wide view)
+const SMALL_INDEX_PX = 10;
 
 const v = new Vector3();
 
@@ -35,7 +38,7 @@ export class SeatLabels {
       const el = document.createElement('div');
       el.className = 'plate';
       el.dataset.seat = s;
-      el.innerHTML = '<div class="who"><span class="name"></span><span class="tag"></span></div><div class="stack"></div><div class="act"></div><div class="cards"></div><div class="clock"><i></i></div>';
+      el.innerHTML = '<i class="arrow"></i><div class="who"><span class="name"></span><span class="tag"></span></div><div class="stack"></div><div class="act"></div><div class="cards"></div><div class="clock"><i></i></div>';
       el.hidden = true;
       root.appendChild(el);
       this.seats.push(el);
@@ -134,20 +137,36 @@ export class SeatLabels {
         const a = SPOTS.label(s);
         this.seats[s].classList.remove('mine');
         const { px, py } = put(this.seats[s], a.x, a.y, a.z);
-        // Keep plates on screen
+        // Keep plates on screen; while zoomed, one whose seat is off screen becomes an edge chip pointing at it
         const el = this.seats[s];
-        const cx = Math.min(width - 60, Math.max(60, px)), cy = Math.min(height - 30, Math.max(34, py));
+        const zoomed = (this.stage.viewControl?.z ?? 1) > 1.03;
+        const off = px < 0 || px > width || py < 0 || py > height;
+        el.classList.toggle('edge', zoomed && off);
+        const mx = zoomed && off ? 46 : 60, my = zoomed && off ? 24 : 30;
+        const cx = Math.min(width - mx, Math.max(mx, px));
+        let cy = Math.min(height - my, Math.max(my + 4, py));
+        if (zoomed && off) {
+          // Clear of the corner buttons (pause and zoom on the right, p3p2 on the left) and of your own plate
+          if (cx > width - 130) cy = Math.max(cy, 140);
+          else if (cx < 130) cy = Math.max(cy, 84);
+          const mine = this.seats[this.me]?.getBoundingClientRect?.();
+          if (mine?.width && cx < mine.right + 46 && cy > mine.top - 26) cy = mine.top - 28;
+        }
         el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) translate(-50%, -50%)`;
+        if (zoomed && off) el.style.setProperty('--arrow', `${Math.atan2(py - cy, px - cx).toFixed(3)}rad`);
       }
       const b = SPOTS.bet(s);
-      put(this.bets[s], b.x, FELT_Y + 0.02, b.z + (s === this.me ? 0 : 0));
+      const bp = put(this.bets[s], b.x, FELT_Y + 0.02, b.z);
+      this.bets[s].classList.toggle('off', bp.px < 0 || bp.px > width || bp.py < 0 || bp.py > height);
     }
     put(this.pot, POT.x, FELT_Y + 0.03, POT.z - 0.06);
-    // How wide a board card is on screen
-    v.set(BOARD.x0, FELT_Y, BOARD.z).project(camera);
-    const x1 = v.x;
-    v.set(BOARD.x0 + BOARD.dx, FELT_Y, BOARD.z).project(camera);
-    this.smallBoard = Math.abs(v.x - x1) * 0.5 * width * (CARD_W / BOARD.dx) < SMALL_CARD_PX;
+    // How tall a board card's corner index is on screen
+    const mid = BOARD.x0 + BOARD.dx * 2, half = (CARD_H * READ_SCALE) / 2;
+    v.set(mid, FELT_Y, BOARD.z - half).project(camera);
+    const y1 = v.y;
+    v.set(mid, FELT_Y, BOARD.z + half).project(camera);
+    this.indexPx = Math.abs(v.y - y1) * 0.5 * height * INDEX_SHARE;
+    this.smallBoard = this.indexPx < SMALL_INDEX_PX;
     put(this.board, BOARD.x0 + BOARD.dx * 2, FELT_Y, BOARD.z);
     this.root.classList.toggle('small-board', this.smallBoard);
     this.board.hidden = !(this.boardCards.length && this.smallBoard);

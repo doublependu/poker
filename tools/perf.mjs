@@ -37,7 +37,7 @@ for (const [gpu, cpu] of CONDITIONS) {
   for (const level of LEVELS) {
     const game = await openGame(browser, server.url, { profile: 'laptop', query: `quality=${level}`, storage: { 'poker-settings': JSON.stringify({ sound: false, speed: 'normal', shuffle: 'full' }) } });
     try {
-      await until(game, (s) => s.roomReady, { timeout: 30000 }).catch(() => {});
+      await until(game, (s) => s.idleReady, { timeout: 30000 }).catch(() => {});
       if (cpu > 1) await game.cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
       await press(game, '[data-go="cash"]');
       await press(game, '[data-table="low"]');

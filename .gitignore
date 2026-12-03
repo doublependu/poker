@@ -148,7 +148,7 @@ vite.config.ts.timestamp-*
 # Turbo Repo
 .turbo
 
-# Living Room Poker
+# Home Poker
 recordings/
 .wrangler/
 dist-single/

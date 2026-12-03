@@ -1,5 +1,5 @@
-// The camera sits at your seat and looks down at the table. On every resize it moves back and up until the table, the rail and every
-// other seat's name plate fit the screen both ways, leaving the bottom of the screen for your cards and the action bar. A portrait phone
+// The camera sits at your seat and looks down at the play area. On every resize it moves back and up until every seat's cards and chips
+// fit the screen both ways, leaving the bottom of the screen for your cards and the action bar. A portrait phone
 // gets a steeper view from higher up; landscape gets the wide one.
 
 import { Vector3, PerspectiveCamera, MathUtils } from 'three';
@@ -9,14 +9,12 @@ const probe = new PerspectiveCamera();
 const v = new Vector3();
 
 function fitPoints() {
-  // What has to be seen: every seat's cards and chips, the far rail as a frame, your own bet, the board and the pot. The rail's ends may
-  // crop on a narrow screen; the side seats' plates keep themselves on screen.
+  // What has to be seen: every seat's cards and chips, your own bet, the board and the pot. Pillows may crop at the screen's edges, the
+  // far ones at the top; the side seats' plates keep themselves on screen.
   const pts = [];
   for (let s = 1; s < SEATS; s++) {
     for (const spot of [SPOTS.hole(s), SPOTS.stack(s), SPOTS.bet(s)]) pts.push(new Vector3(spot.x, FELT_Y + 0.02, spot.z));
   }
-  const far = seatSpot(3, -0.08);
-  pts.push(new Vector3(far.x, FELT_Y + 0.05, far.z));
   const mine = SPOTS.bet(0);
   pts.push(new Vector3(mine.x, FELT_Y, mine.z + 0.03));
   return pts;
@@ -26,7 +24,7 @@ const POINTS = fitPoints();
 /** The bands of the screen (NDC) the table must stay inside, for this shape of screen */
 export function bands(stage) {
   const portrait = stage.aspect < 0.9;
-  return { xMax: portrait ? 0.9 : 0.86, yMin: portrait ? -0.3 : -0.3, yMax: portrait ? 0.72 : 0.72 };
+  return { xMax: portrait ? 0.9 : 0.92, yMin: -0.3, yMax: 0.72 };
 }
 
 // The table screen sees every seat, its own included, from high over the table
@@ -46,7 +44,8 @@ export function topPose(stage) {
 export function fitCamera(camera, stage, options = {}) {
   const aspect = stage.aspect;
   const a = MathUtils.clamp((1.25 - aspect) / (1.25 - 0.5), 0, 1);
-  const pitch = options.pitch ?? MathUtils.degToRad(MathUtils.lerp(42, 62, a));
+  // Steeper than a seated eye, so the board's faces turn towards you (cards drawn for reading)
+  const pitch = options.pitch ?? MathUtils.degToRad(MathUtils.lerp(50, 66, a));
   const fov = options.fov ?? MathUtils.lerp(40, 50, a);
   const band = options.band ?? bands(stage);
   const points = options.points ?? POINTS;
@@ -80,22 +79,4 @@ function fits(target, dir, distance, band, points) {
     if (v.z > 1 || Math.abs(v.x) > band.xMax || v.y < band.yMin || v.y > band.yMax) return false;
   }
   return true;
-}
-
-/** A closer look at the board for the showdown, from the same side */
-export function showdownPose(stage, home) {
-  const target = new Vector3(TARGET.x, TARGET.y, -0.05);
-  const dir = home.position.clone().sub(home.target).normalize();
-  const dist = home.position.distanceTo(home.target) * 0.78;
-  return { position: target.clone().addScaledVector(dir, dist), target, fov: home.fov };
-}
-
-/** The wide view of the room behind the menu: from the doorway side, over your empty chair */
-export function roomPose(stage) {
-  const a = MathUtils.clamp((1.25 - stage.aspect) / (1.25 - 0.5), 0, 1);
-  return {
-    position: new Vector3(0, MathUtils.lerp(2.0, 2.4, a), MathUtils.lerp(2.75, 2.95, a)),
-    target: new Vector3(0, MathUtils.lerp(0.78, 0.6, a), -0.7),
-    fov: MathUtils.lerp(48, 72, a)
-  };
 }

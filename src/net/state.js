@@ -16,14 +16,20 @@
 //   muck { no, seat }              the dealer or the owner
 //   void { no }                    anyone, once a hand has waited on its dealer for VOID_MS
 //   rebuy { seat } / back { seat } a busted owner buys in again; a sat-out owner comes back
+//   ready { no, seat }             after hand `no` ended at a showdown, the seat's owner pressed Next hand
+//
+// After a showdown the next hand waits until every player who is here has pressed Next hand, or READY_MS from the hand's end; a hand won
+// by folds waits BETWEEN_MS (nextHandAt).
 
 import { createTable, apply as reduce, cloneState } from '../poker/table.js';
 import { dealOrder } from '../poker/dealer.js';
 import { opens } from './commit.js';
 import { ROBOTS } from '../bots/personalities.js';
 
-export const OP_VERSION = '1';
+export const OP_VERSION = '2';
 export const VOID_MS = 30000;
+export const BETWEEN_MS = 4500;
+export const READY_MS = 20000;
 export const DEFAULTS = { sb: 5, bb: 10, buyIn: 1000, seconds: 30, robots: 2, rebuy: true };
 
 export function createNet(settings = {}) {
@@ -64,6 +70,26 @@ export function waitingOnDealer(net) {
   if (!live(net)) return false;
   if (h.phase === 'board' || h.phase === 'reveal' || h.phase === 'showdown') return true;
   return h.phase === 'bet' && net.bots[h.toAct] !== undefined;
+}
+
+/**
+ * The seats whose owners the next hand waits for after a showdown: seated with chips, not sitting out, not yet ready, and here (when
+ * `present`, a set of player ids, is given).
+ */
+export function waitingFor(net, present = null) {
+  if (!net.hand?.done || !net.hand.showdown) return [];
+  const ready = new Set(net.hand.ready ?? []);
+  return Object.entries(net.owners).map(([s, pid]) => [Number(s), pid])
+    .filter(([s, pid]) => { const p = net.table.seats[s]; return p && p.stack > 0 && !p.out && !ready.has(s) && (!present || present.has(pid)); })
+    .map(([s]) => s);
+}
+
+/** The server time from which the next hand may be dealt */
+export function nextHandAt(net, present = null) {
+  if (!net.hand?.done) return net.lastTs + BETWEEN_MS;
+  if (!net.hand.showdown) return net.hand.endTs + BETWEEN_MS;
+  if (!waitingFor(net, present).length) return Math.max(net.hand.endTs + 1500, (net.hand.readyTs ?? 0) + 600);
+  return net.hand.endTs + READY_MS;
 }
 
 /** → { net, events, error }. `entry`: { pid, ts }. The net passed in is never changed. */
@@ -185,6 +211,12 @@ export function netApply(prev, op, entry) {
       if (!mine(op.seat)) return fail('not yours');
       error = run({ type: 'sitIn', seat: op.seat });
       break;
+    case 'ready':
+      if (!mine(op.seat)) return fail('not yours');
+      if (!net.hand || live(net) || op.no !== net.hand.no) return fail('not now');
+      if (net.hand.ready?.includes(op.seat)) return fail('already ready');
+      net.hand = { ...net.hand, ready: [...(net.hand.ready ?? []), op.seat], readyTs: ts };
+      break;
     default:
       return fail('unknown op');
   }
@@ -192,7 +224,7 @@ export function netApply(prev, op, entry) {
   // Seats freed when a hand ended lose their owners and robots
   for (const seat of Object.keys(net.owners)) if (!net.table.seats[seat]) delete net.owners[seat];
   for (const seat of Object.keys(net.bots)) if (!net.table.seats[seat]) delete net.bots[seat];
-  if (net.table.hand?.phase === 'done' && net.hand) net.hand = { ...net.hand, done: true };
+  if (net.table.hand?.phase === 'done' && net.hand && !net.hand.done) net.hand = { ...net.hand, done: true, endTs: ts, showdown: !!net.table.hand.result && !net.table.hand.result.byFolds && !net.table.hand.voided };
   net.turnTs = ts;
   net.lastTs = ts;
   net.seq++;

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Living Room Poker is under the GPL-3.0 (`LICENSE`). It ships with the following, under their own licences.
+Home Poker is under the GPL-3.0 (`LICENSE`). It ships with the following, under their own licences.
 
 ## three.js 0.187.0 (MIT)
 

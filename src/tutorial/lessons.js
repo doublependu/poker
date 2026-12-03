@@ -66,7 +66,7 @@ export const LESSONS = [
     async run(L) {
       await L.table({ players: [{ seat: 3, robot: 'rivet' }, { seat: 4, robot: 'gasket' }] });
       await L.say(['Let’s play a hand with Rivet and Gasket. I’ll tell you what to do this time.', 'Each player gets two cards of their own, face down. Then there are up to four rounds of betting.']);
-      await L.deal({ holes: { 0: 'Ah Qh', 3: '9c 9d', 4: 'Jc Tc' }, board: 'Qs 8h 3c 2d Kh', button: 0 });
+      await L.deal({ holes: { 0: 'Ah Qh', 3: '9c 9d', 4: 'Jc Tc' }, board: 'Qs 8h 3c 2d Kh', button: 0, explain: false });
       await L.play();
       L.glow({ mine: [0, 1] });
       await L.say(['These are your cards: the ace and queen of hearts. Only you can see them.', 'This first round is the preflop. The blinds have put chips in already, so you can fold, call 10 to stay in, or raise.']);
@@ -136,11 +136,12 @@ export const LESSONS = [
     async run(L) {
       await L.table({ players: [{ seat: 3, robot: 'rivet' }] });
       await L.say('You make the best five-card hand you can from seven cards: your two and the five on the board. You can use both of yours, one, or none.');
-      await L.deal({ holes: { 0: 'As 2c', 3: 'Kd Jh' }, board: 'Ks Qs 9s 4s 3d', button: 0 });
+      // Quizzes about the showdown: Pip's explanation would give the answer away
+      await L.deal({ holes: { 0: 'As 2c', 3: 'Kd Jh' }, board: 'Ks Qs 9s 4s 3d', button: 0, explain: false });
       await L.playOut('check');
       await quiz(L, 'What’s your best hand?', ['A pair of kings', 'A flush, ace high', 'Ace high'], 1,
         'Your ace of spades and the four spades on the board make an ace-high flush. The 2 of clubs doesn’t play.');
-      await L.deal({ holes: { 0: '2c 3d', 3: '4h 5h' }, board: 'Ah Ad Kc Ks Qh', button: 3 });
+      await L.deal({ holes: { 0: '2c 3d', 3: '4h 5h' }, board: 'Ah Ad Kc Ks Qh', button: 3, explain: false });
       await L.playOut('check');
       await quiz(L, 'This time: which of your cards play?', ['Both', 'One', 'Neither: the board plays'], 2,
         'Aces and kings with a queen kicker are all on the board. Both players play the board, so they split the pot.');
@@ -151,11 +152,11 @@ export const LESSONS = [
     async run(L) {
       await L.table({ players: [{ seat: 2, robot: 'gasket' }, { seat: 4, robot: 'widget' }] });
       await L.say(['If more than one player is left after the river, there’s a showdown.', 'The last player to bet or raise on the river shows first. If nobody bet, the first player left of the button shows first.']);
-      await L.deal({ holes: { 0: 'Tc Td', 2: 'Ac 4c', 4: 'Kh Qs' }, board: '9h 6c 2s 5d Jd', button: 4 });
+      await L.deal({ holes: { 0: 'Tc Td', 2: 'Ac 4c', 4: 'Kh Qs' }, board: '9h 6c 2s 5d Jd', button: 4, explain: false });
       await L.playOut('check');
       await L.say(['A player who can see they’ve lost may muck: throw their cards away unseen. The winner always shows.', 'Your tens won.']);
       await L.say('When hands tie exactly, the pot is split. Let’s see that.');
-      await L.deal({ holes: { 0: 'Ad 3c', 2: 'Ah 2d', 4: 'Kc Kd' }, board: '5h 6d 7c 8s 9h', button: 0 });
+      await L.deal({ holes: { 0: 'Ad 3c', 2: 'Ah 2d', 4: 'Kc Kd' }, board: '5h 6d 7c 8s 9h', button: 0, explain: false });
       await L.playOut('check');
       await L.say('The board is a straight, 5 to 9, and nobody can beat it, so everyone left shares the pot. Suits never break ties.');
     }
@@ -179,10 +180,8 @@ export const LESSONS = [
       await L.you({ allow: ['check'], say: 'Check.' });
       await L.play();
       await L.you({ allow: ['call'], say: 'Rivet bets 300 into the side pot. Call.' });
+      // Pip explains the two pots from the showdown itself
       await L.playOut('check');
-      const r = L.state.hand?.result;
-      const lines = (r?.pots ?? []).map((p, k) => `${k ? 'Side pot' : 'Main pot'} (${p.amount}): ${p.winners.map((s) => (s === 0 ? 'you' : L.state.seats[s]?.name)).join(' and ')}`);
-      await L.say(['Volt’s aces won the main pot, but Volt couldn’t win the side pot: your kings beat Rivet’s queens for that.', ...lines]);
     }
   },
   {

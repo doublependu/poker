@@ -1,19 +1,23 @@
-// The table as you see it: cards, chips, the dealer button and the name plates, and the moves between them. The game controllers
+// The table as you see it: the carpet and its pillows, cards, chips, the dealer button and the name plates, and the moves between them. The game controllers
 // (offline, lessons, multiplayer) tell it what happened; it never decides anything.
 
 import { Vector3, Quaternion, Euler } from 'three';
 import { CardAtlas, BACK_LAYER } from '../cards/atlas.js';
 import { DeckView, faceDown, faceUp, pileY } from '../cards/deck-view.js';
-import { shuffleShow, SHUFFLE_GROUP } from '../cards/shuffle.js';
+import { shuffleShow, SHUFFLE_GROUP, SHOWS } from '../cards/shuffle.js';
+import { stageFrame } from '../cards/choreo.js';
+import { Trails } from '../cards/trails.js';
+import { Sparks } from '../cards/sparks.js';
 import { Chips } from '../table/chips.js';
 import { createButton } from '../table/button.js';
-import { buildTable } from '../table/table-mesh.js';
+import { buildCarpet } from '../table/carpet.js';
+import { Pillows } from '../table/pillows.js';
+import { Blobs } from '../table/blobs.js';
 import { addLights } from '../render/lights.js';
-import { SPOTS, DECK, BURN, MUCK, POT, boardSpot, seatSpot, CARD_H, CARD_W, SEATS, FELT_Y } from '../table/layout.js';
-import { wait, finish, resume, tween } from '../render/anim.js';
+import { SPOTS, DECK, BURN, MUCK, POT, boardSpot, seatSpot, CARD_H, CARD_W, SEATS, FELT_Y, READ_SCALE } from '../table/layout.js';
+import { wait, finish, resume, tween, ease } from '../render/anim.js';
 import { SeatLabels } from '../ui/labels.js';
 import { loadSettings } from '../save.js';
-import { showdownPose } from '../render/camera.js';
 
 const v3 = (x, y, z) => new Vector3(x, y, z);
 
@@ -30,9 +34,24 @@ export class TableView {
     this.deck = new DeckView(stage, this.atlas, quality);
     this.chips = new Chips(stage, quality);
     this.button = createButton(quality);
-    this.table = buildTable(quality);
+    this.carpet = buildCarpet(quality);
+    this.pillows = new Pillows(stage, quality);
     this.lights = addLights(stage, quality);
-    stage.scene.add(this.table, this.deck.mesh, this.chips.group, this.button.mesh);
+    stage.scene.add(this.carpet.mesh, this.pillows.group, this.deck.mesh, this.chips.group, this.button.mesh);
+    // Low has no shadow map: soft blobs under everything instead
+    if (quality.shadows === 0) {
+      this.blobs = new Blobs(stage, { deck: this.deck, chips: this.chips, button: this.button, pillows: this.pillows });
+      stage.scene.add(this.blobs.mesh);
+    }
+    // The shows' effects: gold trails (Medium and High) and sparks at the snaps (High)
+    if (quality.trails > 0) {
+      this.trails = new Trails(stage, this.deck, quality.trails);
+      stage.scene.add(this.trails.mesh);
+    }
+    if (quality.sparks) {
+      this.sparks = new Sparks(stage);
+      stage.scene.add(this.sparks.mesh);
+    }
     this.labels = new SeatLabels(labelsRoot, stage);
     this.me = 0;
     // Your cards held up near the camera at every level: flat on the felt they were too small to read on a phone
@@ -59,7 +78,7 @@ export class TableView {
     this.fanned = null;
     this.labels?.setBoard([]);
     for (let i = 0; i < 52; i++) {
-      this.deck.set(i, { pos: v3(DECK.x, pileY(51 - i), DECK.z), quat: faceDown(0), layer: BACK_LAYER, bend: 0, glow: 0, edge: 0, close: -1, visible: true });
+      this.deck.set(i, { pos: v3(DECK.x, pileY(51 - i), DECK.z), quat: faceDown(0), layer: BACK_LAYER, bend: 0, peel: 0, scale: 1, glow: 0, edge: 0, close: -1, dim: 0, visible: true });
       this.order.push(i);
     }
     this.hole = {};
@@ -72,6 +91,8 @@ export class TableView {
   /** Back to an empty table: the deck squared up, no chips, no plates (between sessions) */
   tidy() {
     this.reset();
+    // A new session opens a new pack
+    this.handCount = 0;
     this.chips.clear('');
     for (let s = 0; s < SEATS; s++) {
       this.chips.setPile(`stack:${s}`, { ...xz(SPOTS.stack(s)), amount: 0 });
@@ -95,25 +116,49 @@ export class TableView {
     return [...all];
   }
 
-  /** The shuffle show before a hand. Every 4th hand on Full gets a flourish. */
-  async shuffle(rng) {
+  /**
+   * Which show: the session's first hand opens a new pack (then the air riffle); after that the air riffle, with every third hand the
+   * wash, the strip and spring or the helix in turn. `?shuffle=wash` (or another name) forces one.
+   */
+  pickShow(force = null) {
+    this.handCount++;
+    if (SHOWS.includes(force)) return force;
+    const forced = new URLSearchParams(location.search).get('shuffle');
+    if (SHOWS.includes(forced)) return forced;
+    if (this.handCount === 1) return 'pack';
+    if (this.handCount % 3 === 0) return ['wash', 'strip', 'helix'][(this.handCount / 3 - 1) % 3];
+    return 'riffle';
+  }
+
+  /** The shuffle show before a hand (shuffle.js); `show` forces one (the reel) */
+  async shuffle(rng, { show: force = null } = {}) {
     const settings = loadSettings();
     let mode = settings.shuffle;
     if (this.quality.shuffle === 'quick' && mode === 'full') mode = 'quick';
     if (matchMedia('(prefers-reduced-motion: reduce)').matches && mode === 'full') mode = 'quick';
-    this.handCount++;
-    const flourish = this.handCount % 4 === 0 ? (this.handCount % 8 === 0 ? 'fan' : 'spring') : null;
+    const show = this.pickShow(force);
     this.clearGlow();
     this.labels.setBoard([]);
     this.shuffling = true;
-    if (mode !== 'off') this.sound?.('riffle', mode === 'full' ? 0.75 : 0.45);
+    if (mode === 'quick') this.sound?.('riffle', 0.4);
+    const home = this.stage.homePose?.();
+    const fx = {
+      trails: (on) => this.trails?.set(on),
+      snap: (at, strength = 1) => {
+        if (this.quality.ripple) this.carpet.ripple(at.x, at.z, strength);
+        this.sparks?.burst(at, Math.round(40 * strength));
+        this.sound?.('snap');
+      },
+      sound: (name, at = 0) => this.sound?.(name, at),
+      glint: (x, strength) => this.deck.uniforms.uGlint.value.set(x, strength)
+    };
     try {
       // Gather from the far end first: the deck's current order, then the rest
       const cards = [...this.board, ...this.burned, ...this.mucked, ...Object.values(this.hole).flat(), ...this.order];
       const seen = new Set();
       const unique = cards.filter((i) => (seen.has(i) ? false : (seen.add(i), true)));
       for (let i = 0; i < 52; i++) if (!seen.has(i)) unique.push(i);
-      this.order = await shuffleShow(this.deck, unique, { mode, flourish, rng, quality: this.quality, glint: this.deck.uniforms.uGlint.value });
+      this.order = await shuffleShow(this.deck, unique, { mode, show, rng, quality: this.quality, stage: home ? stageFrame(home) : null, fx });
     } finally {
       this.shuffling = false;
       resume(SHUFFLE_GROUP);
@@ -141,6 +186,14 @@ export class TableView {
     return { pos: v3(s.x, pileY(k), s.z), quat: faceUp(s.facing + (k - 0.5) * 0.08) };
   }
 
+  /** How far your cards are tucked down the screen's edge: past 1.5× zoom they make way, unless a tap lifted them */
+  tuckAmount() {
+    if (this.lifted) return 0;
+    const z = this.stage.viewControl?.z ?? 1;
+    const t = Math.min(1, Math.max(0, (z - 1.3) / 0.4));
+    return t * t * (3 - 2 * t);
+  }
+
   /** Your cards held up near the camera, tilted towards you and a little fanned, large at any screen shape */
   rigPose(k) {
     const cam = this.stage.camera;
@@ -150,7 +203,9 @@ export class TableView {
     const share = portrait ? 0.17 : 0.27;
     let d = CARD_H / (share * 2 * t);
     d = Math.max(d, (2 * CARD_W + 0.012) / ((portrait ? 0.48 : 0.3) * 2 * t * aspect));
-    const ndcY = portrait ? -0.5 : -0.62;
+    const tuck = this.tuckAmount();
+    // Upright, the action bar spans the bottom: tucked cards stop where they still peek above it
+    const ndcY = (portrait ? -0.5 : -0.62) + tuck * (portrait ? -0.15 : -0.4);
     const ndcX = portrait ? 0 : -0.04;
     const local = v3(ndcX * d * t * aspect + (k - 0.5) * CARD_W * 1.05, ndcY * d * t, -d);
     const pos = local.applyMatrix4(cam.matrixWorld);
@@ -169,51 +224,103 @@ export class TableView {
     this.myCards.forEach((i, k) => this.deck.set(i, this.myPose(k)));
   }
 
-  /** Deals two cards to each seat in `order`, one at a time. `mine`: your two card values (null when watching). */
+  /**
+   * A card pitched from the deck to a pose: low over the carpet (a 1-1.5 cm hop) with 1 to 1.5 turns of spin, slowing hard, skidding a
+   * few millimetres past its place and settling back.
+   */
+  pitch(i, to, { delay = 0, duration = 0.36 } = {}) {
+    const from = this.deck.pose(i).pos;
+    const dir = v3(to.pos.x - from.x, 0, to.pos.z - from.z);
+    const skid = dir.lengthSq() > 1e-8 ? dir.normalize().multiplyScalar(0.004) : dir;
+    const past = { ...to, pos: to.pos.clone().add(skid) };
+    const spin = (1 + this.showRand() * 0.5) * (this.showRand() < 0.5 ? -1 : 1);
+    return this.deck.move(i, past, { duration, delay, lift: 0.01 + this.showRand() * 0.005, easing: ease.out, spin, group: 'deal' })
+      .then(() => this.deck.move(i, to, { duration: 0.1, lift: 0, group: 'deal' }));
+  }
+
+  /** Only the look of things (spins, skids) uses this: the deal's order never does */
+  showRand() {
+    this.randState = (Math.imul(this.randState ?? 0x9e3779b9, 1664525) + 1013904223) >>> 0;
+    return this.randState / 4294967296;
+  }
+
+  /**
+   * Deals two cards to each seat in `order`, one at a time, about 0.09 s apart. Your two land in front of you, peek at a corner (Medium
+   * and High), then lift and turn up into your hand in one movement. `mine`: your two card values (null when watching).
+   */
   async deal(order, mine) {
     const flights = [];
     let n = 0;
     this.myCardsMoving = true;
+    this.trails?.set(true, { width: 0.006 });
     for (let round = 0; round < 2; round++) {
       for (const seat of order) {
         const i = this.order.shift();
         (this.hole[seat] ??= []).push(i);
-        const delay = n++ * 0.11;
+        const delay = n++ * 0.09;
         if (seat === this.me && mine) {
           this.myCards.push(i);
           const card = mine[round];
           this.deck.set(i, { layer: card, close: this.atlas.closeUp(round, card) });
-          flights.push(this.deck.move(i, this.myPose(round), { duration: 0.42, delay, lift: 0.08, group: 'deal' }));
+          const land = this.holePose(seat, round);
+          flights.push(this.pitch(i, land, { delay })
+            .then(() => (this.quality.bend ? this.deck.move(i, { ...land, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: 0.3, group: 'deal' }) : null))
+            .then(() => this.deck.move(i, { ...this.myPose(round), peel: 0 }, { duration: 0.38, lift: 0.05, group: 'deal' })));
         } else {
-          flights.push(this.deck.move(i, this.holePose(seat, round), { duration: 0.34, delay, lift: 0.04, bendPeak: this.quality.bend ? 0.05 : 0, group: 'deal' }));
+          flights.push(this.pitch(i, this.holePose(seat, round), { delay }));
         }
-        this.sound?.('deal', delay);
+        this.sound?.('flick', delay);
       }
     }
     await Promise.all(flights);
+    this.trails?.set(false);
     this.myCardsMoving = false;
     this.placeRig();
   }
 
-  /** Burns one and turns `cards` onto the board */
-  async dealBoard(cards) {
+  /**
+   * Burns one (flicked, spinning, to the burn pile) and turns `cards` onto the board. The flop goes the way a casino dealer does it: the
+   * three slide together face down to the first slot, turn over as one, bending, and spread to their slots. The turn and river slide
+   * face down and flip with a bend and a light across the face; with `squeeze` (an all-in runout) the card first peels up from its near
+   * end and holds a moment (not on Low).
+   */
+  async dealBoard(cards, { squeeze = false } = {}) {
     const burn = this.order.shift();
     this.burned.push(burn);
     const b = this.burned.length - 1;
-    const burnFlight = this.deck.move(burn, { pos: v3(BURN.x + b * 0.004, pileY(b), BURN.z), quat: faceDown(0.1 * b) }, { duration: 0.25, lift: 0.015, group: 'deal' });
+    const bend = this.quality.bend;
+    this.sound?.('flick');
+    const burnFlight = this.pitch(burn, { pos: v3(BURN.x + b * 0.004, pileY(b), BURN.z), quat: faceDown(0.1 * b) }, { duration: 0.3 });
     const start = this.board.length;
-    const flights = cards.map((card, k) => {
+    const list = cards.map((card, k) => {
       const i = this.order.shift();
       this.board.push(i);
       const slot = start + k;
-      const s = boardSpot(slot);
       this.deck.set(i, { layer: card, close: this.atlas.closeUp(2 + slot, card) });
-      return this.deck.move(i, { pos: v3(s.x, pileY(0), s.z), quat: faceDown(0) }, { duration: 0.28, delay: 0.1 + k * 0.08, lift: 0.03, group: 'deal' })
-        .then(() => this.deck.move(i, { pos: v3(s.x, pileY(0), s.z), quat: faceUp(0) }, { duration: 0.22, delay: k * 0.05, lift: 0.025, group: 'deal' }));
+      return { i, slot, s: boardSpot(slot) };
     });
-    this.sound?.('deal', 0.1);
-    await Promise.all([burnFlight, ...flights]);
-    this.sound?.('flip');
+    if (list.length > 1) {
+      // The packet: face down on the first slot, the first card at the bottom; turned over as one it's on top
+      const first = list[0].s;
+      await Promise.all(list.map(({ i }, k) => this.deck.move(i, { pos: v3(first.x, pileY(k), first.z), quat: faceDown(0), scale: READ_SCALE }, { duration: 0.3, delay: 0.08, lift: 0.012, easing: ease.out, group: 'deal' })));
+      const n = list.length;
+      await Promise.all(list.map(({ i }, k) => this.deck.move(i, { pos: v3(first.x, pileY(n - 1 - k), first.z), quat: faceUp(0) }, { duration: 0.26, lift: 0.03, bendPeak: bend ? 0.14 : 0, group: 'deal' })));
+      this.sound?.('flip');
+      await Promise.all(list.map(({ i, s }, k) => this.deck.move(i, { pos: v3(s.x, pileY(0), s.z), quat: faceUp(0) }, { duration: 0.24, delay: k * 0.03, lift: 0.002, easing: ease.out, group: 'deal' })));
+    } else {
+      const [{ i, s }] = list;
+      const spot = { pos: v3(s.x, pileY(0), s.z), quat: faceDown(0), scale: READ_SCALE };
+      await this.deck.move(i, spot, { duration: 0.3, delay: 0.08, lift: 0.012, easing: ease.out, group: 'deal' });
+      if (squeeze && bend) {
+        await this.deck.move(i, { ...spot, peel: 0.6, bend: 0.32 }, { duration: 0.35, lift: 0, group: 'deal' });
+        await wait(0.4, { group: 'deal' });
+      }
+      this.sound?.('flip');
+      await this.deck.move(i, { pos: spot.pos, quat: faceUp(0), peel: 0 }, { duration: 0.26, lift: 0.025, bendPeak: bend ? 0.12 : 0, group: 'deal' });
+      // A light across the face
+      await tween(0.3, (k) => this.deck.set(i, { glow: Math.sin(Math.PI * k) * 0.55 }), { group: 'deal' });
+    }
+    await burnFlight;
     this.labels.setBoard(this.boardCards());
   }
 
@@ -229,12 +336,16 @@ export class TableView {
     if (seat === this.me && this.myCards.length) return;
     await Promise.all(instances.map((i, k) => {
       this.deck.set(i, { layer: cards[k] });
-      const p = this.holePose(seat, k);
-      const s = seatSpot(seat, 0.22, (k - 0.5) * 0.07);
-      // Turned to read from your seat
-      return this.deck.move(i, { pos: v3(s.x, pileY(k), s.z), quat: faceUp((k - 0.5) * 0.14) }, { duration: 0.32, delay: k * 0.06, lift: 0.03, group: 'deal' }).then(() => p);
+      // Turned to read from your seat, drawn larger, bending as it turns
+      return this.deck.move(i, this.shownPose(seat, k), { duration: 0.32, delay: k * 0.06, lift: 0.03, bendPeak: this.quality.bend ? 0.12 : 0, group: 'deal' });
     }));
     this.sound?.('flip');
+  }
+
+  /** A shown hand's card k, face up where it lay, 1.25× */
+  shownPose(seat, k) {
+    const s = seatSpot(seat, 0.23, (k - 0.5) * 0.086);
+    return { pos: v3(s.x, pileY(k), s.z), quat: faceUp((k - 0.5) * 0.1), scale: READ_SCALE };
   }
 
   /** Your cards arrived after the deal (a room: they come sealed from the dealer): turn them up into your hand */
@@ -271,7 +382,7 @@ export class TableView {
         this.myCards = inst.slice();
         inst.forEach((i, k) => this.deck.set(i, { layer: mine[k], close: this.atlas.closeUp(k, mine[k]), ...this.myPose(k) }));
       } else if (h.shown[seat]) {
-        inst.forEach((i, k) => { const s = seatSpot(seat, 0.22, (k - 0.5) * 0.07); this.deck.set(i, { layer: h.shown[seat][k], pos: v3(s.x, pileY(k), s.z), quat: faceUp((k - 0.5) * 0.14) }); });
+        inst.forEach((i, k) => this.deck.set(i, { layer: h.shown[seat][k], ...this.shownPose(seat, k) }));
       } else {
         inst.forEach((i, k) => this.deck.set(i, this.holePose(seat, k)));
       }
@@ -286,7 +397,7 @@ export class TableView {
       const i = this.order.shift();
       this.board.push(i);
       const s = boardSpot(k);
-      this.deck.set(i, { layer: card, close: this.atlas.closeUp(2 + k, card), pos: v3(s.x, pileY(0), s.z), quat: faceUp(0) });
+      this.deck.set(i, { layer: card, close: this.atlas.closeUp(2 + k, card), pos: v3(s.x, pileY(0), s.z), quat: faceUp(0), scale: READ_SCALE });
     });
     this.labels.setBoard(h.board);
     this.stage.shadowsDirty = true;
@@ -302,20 +413,39 @@ export class TableView {
     await Promise.all(instances.map((i, k) => {
       this.mucked.push(i);
       const n = this.mucked.length;
-      this.deck.set(i, { close: -1, glow: 0 });
-      return this.deck.move(i, { pos: v3(MUCK.x + Math.sin(n * 2.3) * 0.012, pileY(n), MUCK.z + Math.cos(n * 1.7) * 0.012), quat: faceDown(n * 0.7) }, {
+      this.deck.set(i, { close: -1, glow: 0, dim: 0 });
+      return this.deck.move(i, { pos: v3(MUCK.x + Math.sin(n * 2.3) * 0.012, pileY(n), MUCK.z + Math.cos(n * 1.7) * 0.012), quat: faceDown(n * 0.7), scale: 1 }, {
         duration: 0.3, delay: k * 0.05, lift: 0.03, group: 'deal'
       });
     }));
   }
 
-  /** Lights up the cards that made a hand: card values from the board and a seat's hole */
+  /** Lights up the cards that made a hand, and lifts them 6 mm: card values from the board and a seat's hole */
   highlight(cards, seat) {
     const want = new Set(cards);
-    const glow = (i) => this.deck.set(i, { glow: 1 });
+    this.raised ??= new Set();
+    const glow = (i) => {
+      this.deck.set(i, { glow: 1 });
+      if (this.raised.has(i)) return;
+      this.raised.add(i);
+      const p = this.deck.pose(i);
+      this.deck.move(i, { pos: p.pos.clone().setY(p.pos.y + 0.006) }, { duration: 0.25, lift: 0 });
+    };
     this.board.forEach((i) => { if (want.has(this.deck.pose(i).layer)) glow(i); });
     (this.hole[seat] ?? []).forEach((i) => { if (want.has(this.deck.pose(i).layer)) glow(i); });
     this.labels.setBoard(this.boardCards(), want);
+  }
+
+  /** Glows these card values wherever they lie face up: the board and shown hands (the cards that decided a showdown) */
+  glowCards(values) {
+    const want = new Set(values);
+    for (const i of [...this.board, ...Object.values(this.hole).flat()]) if (want.has(this.deck.pose(i).layer)) this.deck.set(i, { glow: 1, dim: 0 });
+    this.labels.setBoard(this.boardCards(), want);
+  }
+
+  /** Dims the cards of hands that lost, so the winners stand out */
+  dimSeats(seats) {
+    for (const s of seats) for (const i of this.hole[s] ?? []) this.deck.set(i, { dim: 1 });
   }
 
   /** Glows given board slots and your own cards (lessons) */
@@ -325,7 +455,8 @@ export class TableView {
   }
 
   clearGlow() {
-    for (let i = 0; i < 52; i++) if (this.deck.pose(i).glow) this.deck.set(i, { glow: 0 });
+    this.raised?.clear();
+    for (let i = 0; i < 52; i++) if (this.deck.pose(i).glow || this.deck.pose(i).dim) this.deck.set(i, { glow: 0, dim: 0 });
     this.labels.setBoard(this.boardCards());
   }
 
@@ -354,13 +485,59 @@ export class TableView {
       .then(() => this.deck.set(i, { layer: BACK_LAYER, glow: 0 }))));
   }
 
-  /** A closer look at the board at showdown (Medium and High); Low stays put */
-  async showdownCamera(on) {
-    if (!this.quality.bend || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const home = this.stage.homePose();
-    this.myCardsMoving = true;
-    await this.stage.moveCamera(on ? showdownPose(this.stage, home) : home, 0.7);
-    this.myCardsMoving = false;
+  /**
+   * At a showdown the camera frames the board and the hands in it, at your seat's angle (every level), and your own hand, if it's in,
+   * stays held up rather than tucking away; off: back home
+   */
+  async showdownCamera(on, seats = []) {
+    const vc = this.stage.viewControl;
+    if (!on) { this.lifted = false; vc.home(); return; }
+    const holding = this.myCards.length > 0 && seats.includes(this.me);
+    if (holding) this.liftMine();
+    // Held up, your hand covers the bottom third of the screen (its top edge sits about 0.35 below the middle): the rest stays above it
+    vc.frame([...this.boardPoints(), ...seats.filter((s) => s !== this.me || !this.myCards.length).flatMap((s) => this.seatPoints(s))], { margin: 0.12, floor: holding ? -0.3 : -1 });
+  }
+
+  /** The corners of the board's five slots, on the carpet */
+  boardPoints() {
+    const pts = [];
+    const hw = (CARD_W * READ_SCALE) / 2, hh = (CARD_H * READ_SCALE) / 2;
+    for (const k of [0, 4]) { const s = boardSpot(k); pts.push(v3(s.x - hw, FELT_Y, s.z - hh), v3(s.x + hw, FELT_Y, s.z + hh)); }
+    return pts;
+  }
+
+  /** Where a seat's shown hand lies, with room round it */
+  seatPoints(seat) {
+    return [-0.09, 0.09].flatMap((side) => [seatSpot(seat, 0.17, side), seatSpot(seat, 0.29, side)]).map((s) => v3(s.x, FELT_Y, s.z));
+  }
+
+  /** What a tap at (x, y) CSS px looks at: points to frame, 'mine' for your tucked cards, or null */
+  regionAt(x, y) {
+    const vc = this.stage.viewControl;
+    if (this.myCards.length && this.tuckAmount() > 0.5) {
+      for (const i of this.myCards) {
+        const p = this.deck.pose(i).pos.clone().project(this.stage.camera);
+        const px = (p.x * 0.5 + 0.5) * this.stage.width, py = (-p.y * 0.5 + 0.5) * this.stage.height;
+        if (Math.abs(px - x) < this.stage.width * 0.12 && Math.abs(py - y) < this.stage.height * 0.2) return 'mine';
+      }
+    }
+    const f = vc.floorAt(x, y, vc.z, vc.focus);
+    if (!f) return null;
+    if (Math.abs(f.x) < 0.27 && Math.abs(f.z - boardSpot(0).z) < 0.1) return this.boardPoints();
+    for (const [seat, inst] of Object.entries(this.hole)) {
+      if (Number(seat) === this.me || !inst.some((i) => this.deck.pose(i).layer !== BACK_LAYER)) continue;
+      const s = seatSpot(Number(seat), 0.23);
+      if (Math.hypot(f.x - s.x, f.z - s.z) < 0.14) return this.seatPoints(Number(seat));
+    }
+    if (this.chips.amount('pot') > 0 && Math.hypot(f.x - POT.x, f.z - POT.z) < 0.12) {
+      return [v3(POT.x - 0.1, FELT_Y, POT.z - 0.08), v3(POT.x + 0.1, FELT_Y, POT.z + 0.08)];
+    }
+    return null;
+  }
+
+  /** A tap on your tucked cards lifts them back; zooming home tucks them again next time */
+  liftMine() {
+    this.lifted = true;
     this.placeRig();
   }
 

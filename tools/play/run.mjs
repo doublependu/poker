@@ -70,7 +70,10 @@ try {
         if (await slider.count()) await slider.fill(String(d.to));
         await press(game, '[data-move="raise"]');
       } else await press(game, `[data-move="${d.move === 'check' && !g.legal.check ? 'call' : d.move}"]`);
-    } else if (s.actionBar === 'buttons') {
+    } else if (s.actionBar === 'result' && await game.page.locator('.actions:not([hidden]) [data-next]').count()) {
+      // After a showdown: Next hand
+      await press(game, '[data-next]');
+    } else if (s.actionBar === 'buttons' || s.actionBar === 'result') {
       const rebuy = game.page.getByRole('button', { name: /^Rebuy/ });
       if (await rebuy.count()) {
         if (busted === null && report.hands.length < 100) busted = report.hands.length + 1;

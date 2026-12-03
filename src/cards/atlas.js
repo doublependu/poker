@@ -5,7 +5,10 @@
 import { DataArrayTexture, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, UnsignedByteType, ClampToEdgeWrapping } from 'three';
 import { drawFace, drawBack } from './faces.js';
 
-export const BACK_LAYER = 52;
+// The back's layer, after the 52 faces (defined with the table's sizes, so code that runs in Node can use it)
+import { BACK_LAYER } from '../table/layout.js';
+
+export { BACK_LAYER };
 export const CLOSE_LAYERS = 8;
 
 function makeArray(width, layers, anisotropy) {

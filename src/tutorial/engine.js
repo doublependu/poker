@@ -1,14 +1,15 @@
 // The lesson engine: a table where the deck is stacked and the robots follow a script, so a lesson can show exactly the hand it teaches.
 // A lesson is a short async script using this API (see lessons.js): set the table, deal a hand, let the script play to your turn, ask for
-// a move, glow some cards, have Pip say something. The rules engine plays every hand as it would anywhere else.
+// a move, glow some cards, have Pip say something. The rules engine plays every hand as it would anywhere else. A hand that reaches a
+// showdown ends with Pip explaining why it went the way it did (explain.js), unless the lesson says it itself (`explain: false`).
 
 import { createTable, apply, legalMoves, potTotal } from '../poker/table.js';
 import { LocalDealer, automaticAction, dealOrder } from '../poker/dealer.js';
 import { cryptoRng, stackedDeck } from '../poker/deck.js';
-import { parseCards } from '../poker/cards.js';
+import { parseCards, cardLabel } from '../poker/cards.js';
 import { Presenter } from '../game/presenter.js';
 import { wait } from '../render/anim.js';
-import { COACH, robotById } from '../bots/personalities.js';
+import { robotById } from '../bots/personalities.js';
 
 export class Stopped extends Error {}
 
@@ -77,7 +78,7 @@ export class LessonTable {
       this.must({ type: 'sit', seat: p.seat, name: r?.name ?? p.name, stack: p.stack ?? 1000, kind: 'bot' });
       if (r) { this.presenter.names[p.seat] = r.name; this.presenter.colors[p.seat] = r.look.body; }
     }
-    this.app.figures?.seat({ ...this.robots, ...(this.robots[1] ? {} : { 1: COACH }) });
+    this.app.view.pillows.colour(Object.fromEntries(Object.entries(this.robots).map(([seat, r]) => [seat, r.look.body])));
     this.view.tidy();
     this.view.syncChips(this.state);
     this.presenter.refresh(this.state);
@@ -108,8 +109,9 @@ export class LessonTable {
    * A hand from a stacked deck. holes: { seat: 'As Kd' }; board: 'Ah 7s 2d 9c Kh' (fewer is fine); button: the dealer's seat;
    * bots: scripted moves, used in order whenever a robot must act: [{ seat, move, to }], or 'passive' (check, else call) by default.
    */
-  async deal({ holes, board = '', button = null, bots = [], passive = 'call' }) {
+  async deal({ holes, board = '', button = null, bots = [], passive = 'call', explain = true }) {
     await this.gate();
+    this.explainOn = explain;
     if (button !== null) {
       // The button moves to the next seated player after state.button
       let prev = (button - 1 + 6) % 6;
@@ -133,12 +135,30 @@ export class LessonTable {
     await this.present({ type: 'start' });
   }
 
+  /** After a showdown: Pip says why, the facts list each player's best five, and the cards that decided it glow */
+  async explainShowdown() {
+    const h = this.state?.hand;
+    if (!this.explainOn || !h?.result || h.result.byFolds || h.voided || this.explainedNo === h.no) return;
+    this.explainedNo = h.no;
+    const { why, deciding, hands } = this.presenter.outcome(this.state);
+    if (!why.length) return;
+    this.view.clearGlow();
+    this.view.glowCards(deciding);
+    this.app.stage.request(1);
+    const facts = Object.entries(hands).map(([s, x]) => [this.presenter.name(Number(s)), `${x.name}: ${x.five.map(cardLabel).join(' ')}`]);
+    await this.say(why, { facts });
+    this.view.clearGlow();
+  }
+
   /** Plays automatic steps and the robots' moves until it's your turn ('turn') or the hand is over ('end') */
   async play() {
     for (;;) {
       await this.gate();
       const h = this.state.hand;
-      if (!h || h.phase === 'done') return 'end';
+      if (!h || h.phase === 'done') {
+        await this.explainShowdown();
+        return 'end';
+      }
       const auto = automaticAction(this.state, this.dealer, { muckLosers: false });
       if (auto) {
         if (auto.type === 'board') await wait(0.3);
@@ -152,9 +172,7 @@ export class LessonTable {
 
   async robotMove(seat) {
     this.presenter.refresh(this.state, { thinking: seat });
-    this.app.figures?.thinking(seat, true);
     await wait(0.55);
-    this.app.figures?.thinking(seat, false);
     await this.gate();
     const legal = legalMoves(this.state, seat);
     const k = this.script.findIndex((a) => a.seat === seat);

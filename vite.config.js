@@ -14,7 +14,7 @@ function commitPrefix() {
 const VERSION = commitPrefix();
 process.env.VITE_APP_VERSION = VERSION;
 
-export const SINGLE_NAME = 'living-room-poker.html';
+export const SINGLE_NAME = 'home-poker.html';
 
 // Into the markup rather than set from JavaScript, so the version paints on the first frame with the loading screen
 const versionTag = () => ({
@@ -22,7 +22,7 @@ const versionTag = () => ({
   transformIndexHtml: (html) => html.replaceAll('%APP_VERSION%', VERSION)
 });
 
-// The single file is built into dist-single/ and copied next to the site as dist/living-room-poker.html
+// The single file is built into dist-single/ and copied next to the site as dist/home-poker.html
 const placeSingle = () => ({
   name: 'place-single',
   apply: 'build',

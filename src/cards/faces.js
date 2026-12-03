@@ -1,10 +1,13 @@
-// Card faces and the back, drawn with Canvas2D. Classic layout (corner indices, the standard pip patterns), original court cards: robot
-// royalty with mirrored halves, like a traditional deck, drawn from shapes in code. The back carries the maize.live logo, drawn from
-// its own path, with "Maize.Live" and "by Man & Bot" under it in smaller type.
+// Card faces and the back, drawn with Canvas2D, for reading rather than exact realism. Jumbo corner indices (the rank about a fifth of
+// the card's height, the suit under it), the standard pip patterns moved inwards to make room, and original court cards: robot royalty
+// with mirrored halves, like a traditional deck, drawn from shapes in code. A faint grey edge runs inside every face, so a white card
+// doesn't melt into the cream carpet. The back carries only the maize.live logo, drawn from its own path.
 
 import { RANKS } from '../poker/cards.js';
 
 export const FONT = 'CardFont, "Overpass", system-ui, sans-serif';
+/** The corner rank's height as a share of the card's height (jumbo index) */
+export const INDEX_SHARE = 0.21;
 
 // Suit shapes in a 100 × 100 box, y down
 const SUIT_PATHS = [
@@ -84,27 +87,29 @@ export function drawFace(ctx, card, w, h, { fourColor = false } = {}) {
   g.addColorStop(1, '#efe9db');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  // Corner indices
+  // The faint edge
+  roundRect(ctx, w * 0.008, w * 0.008, w * 0.984, h - w * 0.016, w * 0.045);
+  ctx.lineWidth = Math.max(1, w * 0.01);
+  ctx.strokeStyle = 'rgba(95, 82, 60, .38)';
+  ctx.stroke();
+  // Jumbo corner indices: the rank at 21% of the card's height, the suit under it; the 10 condensed
   const label = rank === 8 ? '10' : RANKS[rank];
-  const indexH = h * 0.125;
+  const indexH = h * INDEX_SHARE;
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   for (const flip of [false, true]) {
     ctx.save();
     if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
-    const cx = w * 0.115;
+    const cx = w * 0.135;
+    const base = h * 0.19;
     ctx.font = `700 ${indexH}px ${FONT}`;
-    if (label === '10') {
-      ctx.save();
-      ctx.translate(cx, h * 0.135);
-      ctx.scale(0.78, 1);
-      ctx.fillText('10', 0, 0);
-      ctx.restore();
-    } else {
-      ctx.fillText(label, cx, h * 0.135);
-    }
-    drawPip(ctx, suit, cx, h * 0.205, w * 0.11, color);
+    ctx.save();
+    ctx.translate(cx, base);
+    ctx.scale(label === '10' ? 0.62 : label === 'Q' || label === 'K' ? 0.9 : 1, 1);
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+    drawPip(ctx, suit, cx, h * 0.265, w * 0.15, color);
     ctx.restore();
   }
   if (rank <= 8) drawPips(ctx, rank + 2, suit, w, h, color);
@@ -114,10 +119,10 @@ export function drawFace(ctx, card, w, h, { fourColor = false } = {}) {
 }
 
 function drawPips(ctx, n, suit, w, h, color) {
-  const size = w * (n >= 9 ? 0.185 : 0.2);
-  const top = h * 0.2, bottom = h * 0.8;
+  const size = w * (n >= 9 ? 0.135 : 0.165);
+  const top = h * (n >= 9 ? 0.18 : 0.2), bottom = h * (n >= 9 ? 0.82 : 0.8);
   for (const [col, row] of PIPS[n]) {
-    const x = w / 2 + col * w * 0.2;
+    const x = w / 2 + col * w * (n >= 9 ? 0.155 : 0.165);
     const y = top + row * (bottom - top);
     drawPip(ctx, suit, x, y, size, color, row > 0.5);
   }
@@ -144,7 +149,7 @@ function drawAce(ctx, suit, w, h, color) {
 const GOLD = '#d8a521', GOLD_DARK = '#8f6a10', FACE = '#e9e1cd', LINE = '#2a2620';
 
 function drawCourt(ctx, rank, suit, w, h, color) {
-  const fx = w * 0.2, fy = h * 0.15, fw = w * 0.6, fh = h * 0.7;
+  const fx = w * 0.26, fy = h * 0.12, fw = w * 0.48, fh = h * 0.76;
   ctx.save();
   // Frame
   ctx.fillStyle = '#f6efde';
@@ -376,7 +381,7 @@ export function drawLogo(ctx, x, y, size, { plate = true } = {}) {
   ctx.restore();
 }
 
-/** The back: a white border round a dark green field of maize kernels, the logo in the middle, and the two lines under it */
+/** The back: a white border round a dark green field of maize kernels, and the logo in the middle, 60% of the card's width */
 export function drawBack(ctx, w, h) {
   ctx.save();
   ctx.clearRect(0, 0, w, h);
@@ -399,7 +404,7 @@ export function drawBack(ctx, w, h) {
     }
   }
   // A soft glow behind the logo
-  const glow = ctx.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, w * 0.45);
+  const glow = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * 0.55);
   glow.addColorStop(0, 'rgba(6, 25, 11, .95)');
   glow.addColorStop(1, 'rgba(6, 25, 11, 0)');
   ctx.fillStyle = glow;
@@ -410,16 +415,6 @@ export function drawBack(ctx, w, h) {
   ctx.lineWidth = Math.max(1, w * 0.006);
   ctx.strokeStyle = 'rgba(255, 210, 63, .5)';
   ctx.stroke();
-  // The logo, 45% of the card's width
-  drawLogo(ctx, w / 2, h * 0.4, w * 0.45);
-  // The two lines, smaller than the logo: cap heights about 7% and 5% of the card's width
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#ffd23f';
-  ctx.font = `700 ${w * 0.1}px ${FONT}`;
-  ctx.fillText('Maize.Live', w / 2, h * 0.7);
-  ctx.fillStyle = '#9fdc8c';
-  ctx.font = `700 ${w * 0.072}px ${FONT}`;
-  ctx.fillText('by Man & Bot', w / 2, h * 0.775);
+  drawLogo(ctx, w / 2, h / 2, w * 0.6);
   ctx.restore();
 }

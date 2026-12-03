@@ -21,9 +21,12 @@ export function h(tag, attrs = {}, ...children) {
 export const LOGO_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="10" fill="#06190b" stroke="#5cb947" stroke-opacity=".35"/><path d="M4 60V4H22L32 18 42 4H60V60H48V16H36V36H28V16H16V60Z" fill="#5cb947"/><circle cx="40" cy="48" r="7" fill="#ffd23f"/></svg>';
 export const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>';
 
+export const ZOOM_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15 15l5 5M8 10.5h5M10.5 8v5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+export const FIT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export const REPO_URL = 'https://github.com/doublependu/poker';
 export const MAIZE_URL = 'https://maize.live';
-export const SINGLE_FILE = 'living-room-poker.html';
+export const SINGLE_FILE = 'home-poker.html';
 
 /** The links every loading and pause screen carries */
 export function linkRow({ single = false, onTerms } = {}) {

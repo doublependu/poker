@@ -27,6 +27,8 @@ const DEFAULT_SETTINGS = {
   hints: false,
   difficulty: 'normal',
   showLosing: false,
+  // After a showdown: wait for Next hand, or carry on after a short pause
+  afterShowdown: 'wait',
   resolution: 1
 };
 

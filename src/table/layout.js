@@ -40,7 +40,7 @@ const lengths = [0];
   }
 }
 export const PERIMETER = lengths[SAMPLES];
-function tAtLength(l) {
+export function tAtLength(l) {
   const target = ((l % PERIMETER) + PERIMETER) % PERIMETER;
   let lo = 0, hi = SAMPLES;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (lengths[mid] < target) lo = mid; else hi = mid; }
@@ -77,7 +77,11 @@ export const SPOTS = {
   label: (seat) => { const s = seatSpot(seat, -0.16); return { ...s, y: FELT_Y + 0.2 }; }
 };
 
-export const BOARD = { x0: -0.148, dx: 0.074, z: 0.0 };
+// The board and shown hands are drawn 1.25× real size, for reading; the board's slots are spaced to suit
+export const READ_SCALE = 1.25;
+/** The texture layer of the card back, after the 52 faces */
+export const BACK_LAYER = 52;
+export const BOARD = { x0: -0.176, dx: 0.088, z: 0.0 };
 export const POT = { x: 0, z: -0.15 };
 export const DECK = { x: -0.3, z: 0.12 };
 export const BURN = { x: -0.22, z: 0.13 };

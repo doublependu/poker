@@ -2,6 +2,7 @@
 // screen readers. Every mode (offline, lessons, multiplayer) presents through this, so they look the same.
 
 import { describe, evaluate, bestFive } from '../poker/evaluate.js';
+import { explainShowdown } from '../poker/explain.js';
 import { cardWords } from '../poker/cards.js';
 import { STREETS } from '../poker/table.js';
 import { announce } from '../ui/dom.js';
@@ -75,6 +76,8 @@ export class Presenter {
           this.lastAction = {};
           this.winners.clear();
           this.view.clearGlow();
+          // The start of a hand brings the camera home, so you see the shuffle and the deal
+          this.view.showdownCamera(false);
           this.labels.setBoard([]);
           this.labels.setPot(0);
           this.refresh(ctx.before ?? state);
@@ -110,10 +113,15 @@ export class Presenter {
           await this.view.collect(e.bets);
           for (const k of Object.keys(this.lastAction)) if (!/^(Fold|All in)/.test(this.lastAction[k])) delete this.lastAction[k];
           break;
-        case 'street':
-          await this.view.dealBoard(e.cards);
+        case 'street': {
+          // An all-in runout (nobody left to bet): the turn and river are squeezed
+          const h = state.hand;
+          const alive = h ? h.inHand.filter((x, s) => x && !h.folded[s]) : [];
+          const free = h ? h.inHand.filter((x, s) => x && !h.folded[s] && !h.allIn[s]).length : 2;
+          await this.view.dealBoard(e.cards, { squeeze: e.cards.length === 1 && alive.length >= 2 && free <= 1 });
           announce(`${STREETS[e.street]}: ${e.cards.map(cardWords).join(', ')}`);
           break;
+        }
         case 'show': {
           await this.view.reveal(e.seat, e.cards);
           const board = state.hand?.board ?? [];
@@ -126,9 +134,12 @@ export class Presenter {
           this.lastAction[e.seat] = 'Mucks';
           await this.view.fold(e.seat);
           break;
-        case 'showdown':
-          await this.view.showdownCamera(true);
+        case 'showdown': {
+          // Every hand still in: the event's order lists only those yet to show, and an all-in turned the others up already
+          const h = state.hand;
+          await this.view.showdownCamera(true, h ? h.inHand.map((x, s) => (x && !h.folded[s] ? s : -1)).filter((s) => s >= 0) : e.order);
           break;
+        }
         case 'win': {
           const h = state.hand;
           for (let s = 0; s < e.won.length; s++) if (e.won[s] > 0) this.winners.add(s);
@@ -137,6 +148,8 @@ export class Presenter {
               const cards = h.shown[w];
               if (cards) this.view.highlight(bestFive([...cards, ...h.board]), w);
             }
+            // Hands that won nothing dim, so the winners stand out
+            this.view.dimSeats(Object.keys(e.scores).map(Number).filter((s) => !(e.won[s] > 0)));
           }
           const lines = [];
           e.won.forEach((w, s) => {
@@ -172,6 +185,27 @@ export class Presenter {
     const order = dealOrder(ctx.state);
     await this.view.deal(order, ctx.myHole ?? null);
     this.refresh(ctx.state);
+  }
+
+  /** After a showdown: a line per pot for the result card, and why it went that way. `mine`: your two cards, if you mucked them */
+  outcome(state, mine = null) {
+    const h = state.hand;
+    const r = h?.result;
+    if (!r || r.byFolds) return { lines: [], why: [], deciding: [], hands: {} };
+    const who = (s) => this.name(s);
+    const winsWord = (ws) => (ws.length === 1 && ws[0] !== this.me ? 'wins' : 'win');
+    const lines = r.pots.map((pot, k) => {
+      const names = pot.winners.map(who);
+      const hand = pot.score !== null && pot.score !== undefined ? ` with ${describe(pot.score).toLowerCase()}` : '';
+      const label = r.pots.length === 1 ? '' : k === 0 ? 'Main pot: ' : r.pots.length > 2 ? `Side pot ${k}: ` : 'Side pot: ';
+      if (pot.winners.length > 1) return `${label}${names.join(' and ')} split ${chipsText(pot.amount)}${hand}`;
+      return `${label}${names[0]} ${winsWord(pot.winners)} ${chipsText(pot.amount)}${hand}`;
+    });
+    const { lines: why, deciding, hands } = explainShowdown({
+      board: h.board, shown: Object.fromEntries(h.shown.map((c, s) => [s, c]).filter(([, c]) => c)), mucked: h.mucked,
+      pots: r.pots, button: h.button, size: state.size
+    }, { name: who, me: this.me, mine });
+    return { lines, why, deciding, hands };
   }
 
   async endHandCamera() {

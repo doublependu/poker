@@ -107,6 +107,10 @@ try {
         const r = Math.random();
         const sel = r < 0.12 && !g.legal.check ? '[data-move="fold"]' : r > 0.9 && g.legal.canRaise ? '[data-move="raise"]' : g.legal.check ? '[data-move="check"]' : '[data-move="call"]';
         await p.page.locator(`.actions:not([hidden]) ${sel}`).click({ timeout: 1500 }).catch(() => {});
+      } else if (s.actionBar === 'result') {
+        // After a showdown: Next hand, or Rebuy if busted
+        const sel = (await p.page.locator('.actions:not([hidden]) [data-next]').count()) ? '[data-next]' : '[data-result="rebuy"]';
+        await p.page.locator(`.actions:not([hidden]) ${sel}`).first().click({ timeout: 1500 }).catch(() => {});
       } else if (s.actionBar === 'buttons') {
         await clickText(p, 'Rebuy 1,000') || await clickText(p, 'I’m back');
       }

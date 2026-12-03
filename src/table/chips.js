@@ -88,7 +88,7 @@ export class Chips {
     this.stage = stage;
     this.group = new Group();
     this.group.name = 'chips';
-    const geo = new CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, quality.room === 'full' ? 28 : 16, 1);
+    const geo = new CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, quality.pillows === 'full' ? 28 : 16, 1);
     this.meshes = DENOMS.map((d) => {
       const tex = chipTextures(d, quality.cardSize >= 256 ? 128 : 64);
       const sideMat = new MeshStandardMaterial({ map: tex.side, roughness: 0.42, metalness: 0 });

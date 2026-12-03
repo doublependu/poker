@@ -6,7 +6,7 @@
 //   sizing     its usual bet as a share of the pot
 //   slowplay   0-1, checking and calling a monster to trap
 //   tilt       0-1, how much a bad beat loosens it up for a while
-// `look` is for the figures: body colour, eye colour, head shape.
+// `look.body` colours the robot's name plate and floor cushion.
 
 export const ROBOTS = [
   { id: 'rivet', name: 'Rivet', style: 'Tight and solid', tight: 0.62, aggression: 0.72, bluff: 0.14, sticky: 0.28, sizing: 0.66, slowplay: 0.1, tilt: 0.1,

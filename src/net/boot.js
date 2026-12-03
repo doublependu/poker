@@ -10,7 +10,7 @@ let p3p2 = null;
 
 export function getP3P2(app) {
   if (p3p2) return p3p2;
-  p3p2 = new P3P2({ game: { id: 'living-room-poker', version: OP_VERSION }, ui: { corner: 'top-left' } });
+  p3p2 = new P3P2({ game: { id: 'home-poker', version: OP_VERSION }, ui: { corner: 'top-left' } });
   p3p2.on('room', async (room) => {
     try {
       const { RoomGame } = await import('./room-game.js');

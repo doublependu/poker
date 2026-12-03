@@ -1,6 +1,6 @@
 // The renderer, the scene, the camera and the loop. A frame is drawn only when something asks for one: a tween running, a resize, a
 // texture arriving. An idle table costs nothing, which matters on phone batteries and weak GPUs. Shadows are re-rendered only on frames
-// where something moved.
+// where something moved: cards or chips, never the camera (the key light's shadows don't depend on it).
 
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, SRGBColorSpace, ACESFilmicToneMapping, PCFShadowMap, PCFSoftShadowMap,
@@ -8,7 +8,8 @@ import {
 } from 'three';
 import { tick, onWake, running } from './anim.js';
 import { FrameWatcher } from '../quality.js';
-import { fitCamera, roomPose, topPose } from './camera.js';
+import { fitCamera, topPose } from './camera.js';
+import { ViewControl } from './view-control.js';
 
 export function createStage(canvas, quality) {
   const renderer = new WebGLRenderer({
@@ -23,9 +24,9 @@ export function createStage(canvas, quality) {
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new Scene();
-  scene.background = new Color('#0b0f0c');
+  scene.background = new Color('#cfc2a6');
   const camera = new PerspectiveCamera(42, 1, 0.05, 40);
-  const rig = { target: new Vector3(), from: null, to: null, t: 1, parallax: { x: 0, y: 0 } };
+  const rig = { target: new Vector3(), from: null, to: null, t: 1 };
 
   const stage = {
     renderer, scene, camera, quality, canvas,
@@ -43,10 +44,16 @@ export function createStage(canvas, quality) {
     request,
     watcher: null,
     hold: 0,
-    /** 'table': your seat; 'room': the wide view behind the menu */
-    view: 'table'
+    /** 'table': your seat; 'top': the table screen's view of every seat */
+    view: 'table',
+    /** The view's home pose, refitted on every resize; zoom works from it */
+    home: null,
+    probeCamera: new PerspectiveCamera(42, 1, 0.05, 40)
   };
-  const poseFor = () => (stage.view === 'room' ? roomPose(stage) : stage.view === 'top' ? topPose(stage) : fitCamera(camera, stage));
+  const vc = new ViewControl(stage);
+  stage.viewControl = vc;
+  const homeFor = () => (stage.view === 'top' ? topPose(stage) : fitCamera(camera, stage));
+  const poseFor = () => vc.pose(stage.home);
 
   let scheduled = false;
   let lastTime = 0;
@@ -71,6 +78,8 @@ export function createStage(canvas, quality) {
     const animating = tick(seconds);
     for (const fn of stage.beforeFrame) fn(dt, seconds);
     updateCameraTween(dt);
+    const viewMoving = rig.t >= 1 && vc.update(dt);
+    if (viewMoving) applyPose(poseFor());
     if (renderer.shadowMap.enabled && (animating || stage.shadowsDirty)) {
       renderer.shadowMap.needsUpdate = true;
       stage.shadowsDirty = false;
@@ -82,7 +91,7 @@ export function createStage(canvas, quality) {
     if (animating && lastWasAnimating) stage.watcher?.update(dt);
     lastWasAnimating = animating;
     if (extra > 0) extra--;
-    if (animating || extra > 0 || stage.hold > 0 || running()) request(0);
+    if (animating || viewMoving || extra > 0 || stage.hold > 0 || running()) request(0);
     else lastTime = 0;
   }
 
@@ -109,6 +118,11 @@ export function createStage(canvas, quality) {
     renderer.setSize(w, h, false);
     camera.aspect = stage.aspect;
     camera.updateProjectionMatrix();
+    stage.home = homeFor();
+    // Zoom and focus survive a resize, clamped to the new shape
+    const max = vc.maxZoom();
+    vc.z = Math.min(vc.z, max);
+    vc.goal.z = Math.min(vc.goal.z, max);
     const pose = poseFor();
     // A rotation glides to the new view; a window drag snaps, so the table never sits wrongly scaled
     if (animate && changedShape && stage.frames > 0) startCameraTween(pose, 0.45);
@@ -145,15 +159,11 @@ export function createStage(canvas, quality) {
   function applyPose(pose) {
     camera.fov = pose.fov;
     camera.updateProjectionMatrix();
-    const p = rig.parallax;
     camera.position.copy(pose.position);
-    camera.position.x += p.x * 0.05;
-    camera.position.y += p.y * 0.03;
     rig.target.copy(pose.target);
     camera.lookAt(rig.target);
     camera.updateMatrixWorld();
     for (const fn of stage.onCamera) fn();
-    stage.shadowsDirty = true;
   }
 
   /** Moves the camera to another pose (showdown dolly) and back; resolves when it arrives */
@@ -162,19 +172,20 @@ export function createStage(canvas, quality) {
     const check = () => (rig.t >= 1 ? resolve() : requestAnimationFrame(check));
     check();
   });
-  stage.homePose = () => (stage.view === 'top' ? topPose(stage) : fitCamera(camera, stage));
-  /** Glides to the room view or back to your seat */
+  stage.homePose = () => stage.home;
+  /** Draws the zoom's pose now (after a jump) */
+  stage.applyView = () => {
+    if (rig.t >= 1) applyPose(poseFor());
+    request(1);
+  };
+  /** Glides to the table screen's view or back to your seat, unzoomed */
   stage.setView = (view, seconds = 1.1) => {
-    if (stage.view === view && rig.t >= 1) return Promise.resolve();
+    if (stage.view === view && rig.t >= 1 && !vc.zoomed) return Promise.resolve();
     stage.view = view;
+    stage.home = homeFor();
+    vc.z = 1; vc.focus = null; vc.goal = { z: 1, focus: null };
     if (stage.frames === 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) { setCameraPose(poseFor()); request(2); return Promise.resolve(); }
     return stage.moveCamera(poseFor(), seconds);
-  };
-  stage.setParallax = (x, y) => {
-    rig.parallax.x = x;
-    rig.parallax.y = y;
-    if (rig.t >= 1 && rig.to) applyPose(rig.to);
-    request(1);
   };
   stage.resize = resize;
 

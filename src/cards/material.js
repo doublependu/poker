@@ -1,6 +1,7 @@
 // The cards' material: three's standard material (physical with a thin clearcoat on High), extended through onBeforeCompile so it
 // reads each card's face from the texture array, bends the card in the vertex shader, cuts the corners round, and adds a glow
-// (highlighted cards), a warm light on falling edges (High's shuffle) and a glint that sweeps across the backs.
+// (highlighted cards), a dim (losing hands), a gold light on falling edges and a glint that sweeps across the backs. The bend either bows
+// a card about its middle or, for a squeeze, peels it up from one end.
 
 import { MeshStandardMaterial, MeshPhysicalMaterial, DataTexture, RepeatWrapping, Vector2, Vector3, LinearMipmapLinearFilter, LinearFilter, NoColorSpace } from 'three';
 import { CARD_W, CARD_H } from '../table/layout.js';
@@ -65,29 +66,37 @@ export function createCardMaterial({ quality, atlas }) {
       .replace('#include <common>', `#include <common>
         attribute float side;
         attribute float iLayer;
-        attribute vec2 iBend;
-        attribute vec3 iFx;
+        attribute vec3 iBend;
+        attribute vec4 iFx;
         uniform vec3 uCard;
         uniform float uBendOn;
         varying vec2 vCardUv;
         varying float vSide;
         varying float vLayer;
-        varying vec3 vFx;
+        varying vec4 vFx;
         varying vec2 vLocal;
         float cardCoord() { return iBend.y < 0.5 ? clamp(position.z / uCard.y, -1.0, 1.0) : clamp(position.x / uCard.x, -1.0, 1.0); }
-        float cardHalf() { return iBend.y < 0.5 ? uCard.y : uCard.x; }`)
+        float cardHalf() { return iBend.y < 0.5 ? uCard.y : uCard.x; }
+        // The bend's height (in half-lengths) and its slope at c: a bow about the middle, or a peel lifting the end at sign(iBend.z)
+        vec2 bendShape(float c, float k) {
+          if (abs(iBend.z) < 0.001) return vec2(k * (1.0 - c * c), -2.0 * k * c);
+          float sgn = sign(iBend.z);
+          float span = 2.0 * abs(iBend.z);
+          float c0 = sgn * (1.0 - span);
+          float s = max(0.0, (c - c0) * sgn) / span;
+          return vec2(k * s * s, k * 2.0 * s * sgn / span);
+        }`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         {
           float c = cardCoord();
-          float k = iBend.x * uBendOn;
-          vec3 tilt = iBend.y < 0.5 ? vec3(0.0, 0.0, 2.0 * k * c) : vec3(2.0 * k * c, 0.0, 0.0);
+          float slope = -bendShape(c, iBend.x * uBendOn).y;
+          vec3 tilt = iBend.y < 0.5 ? vec3(0.0, 0.0, slope) : vec3(slope, 0.0, 0.0);
           if (abs(side) > 0.5) objectNormal = normalize(objectNormal + tilt * side);
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           float c = cardCoord();
-          float k = iBend.x * uBendOn;
-          transformed.y += k * (1.0 - c * c) * cardHalf();
+          transformed.y += bendShape(c, iBend.x * uBendOn).x * cardHalf();
           vCardUv = uv;
           vSide = side;
           vLayer = iLayer;
@@ -105,7 +114,7 @@ export function createCardMaterial({ quality, atlas }) {
         varying vec2 vCardUv;
         varying float vSide;
         varying float vLayer;
-        varying vec3 vFx;
+        varying vec4 vFx;
         varying vec2 vLocal;`)
       .replace('#include <map_fragment>', `
         vec2 q = abs(vLocal) - (uCard.xy - uCard.z);
@@ -120,13 +129,27 @@ export function createCardMaterial({ quality, atlas }) {
         } else {
           cardTex = vec4(0.86, 0.84, 0.78, 1.0);
         }
-        diffuseColor.rgb *= cardTex.rgb;`)
+        diffuseColor.rgb *= cardTex.rgb * (1.0 - 0.42 * vFx.w);`)
+      // Card stock reflects little: at full strength, the bright key's reflection laid a warm veil over the ink of cards that face you
+      // (your hand: ink measured at 84/255, now about 30) and turned a deck tilted towards you at the shows' stage tan. The backs
+      // are a matte linen, rougher and with less clearcoat.
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (vSide < -0.5) roughnessFactor = max(roughnessFactor, 0.78);`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        float cardSpec = vSide < -0.5 ? 0.5 : 0.15;
+        material.specularColor *= cardSpec;
+        material.specularColorBlended *= cardSpec;
+        material.specularF90 *= cardSpec;
+        #ifdef USE_CLEARCOAT
+          if (vSide < -0.5) material.clearcoat *= 0.3;
+        #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // The highlight: a warm border that fades inwards, so the face stays readable, and a faint warmth over the card
         float inner = smoothstep(0.0055, 0.0, -cornerDist);
         totalEmissiveRadiance += vec3(1.0, 0.72, 0.18) * vFx.x * (inner * 1.4 + 0.05);
+        // The edge light: a deep, saturated gold, so it still shows against cream
         float rim = abs(vSide) < 0.5 ? 1.0 : smoothstep(-0.0025, 0.0, cornerDist + 0.0006);
-        totalEmissiveRadiance += vec3(1.0, 0.55, 0.18) * vFx.y * rim * 3.0;
+        totalEmissiveRadiance += vec3(0.95, 0.5, 0.0) * vFx.y * rim * 2.6;
         if (vSide < -0.5 && uGlint.y > 0.0) {
           float band = exp(-pow((vCardUv.y + vCardUv.x * 0.35 - uGlint.x) * 9.0, 2.0));
           totalEmissiveRadiance += vec3(1.0, 0.95, 0.8) * band * uGlint.y * 0.55;

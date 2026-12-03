@@ -4,13 +4,14 @@
 // (rendering is on demand), so they don't count.
 
 // cardSize: card face layer width in px (height × 1.4); closeUp: 512 px textures for your cards and the board; bend: the vertex bend;
-// physical: clearcoat card backs; normalMap: embossed linen; shadows: 0 = blob quads; room: 'basic' | 'full'; figures: robots drawn;
-// fire: fireplace flames and a flickering light; parallax: camera follows the mouse a little; env: PMREM reflections;
-// shuffle: the richest shuffle allowed ('quick' | 'full'); edgeLight: the warm streak on falling edges
+// physical: clearcoat card backs; normalMap: embossed linen and the carpet's pile; sheen: the fabric term on the carpet and pillows;
+// shadows: shadow-map size, 0 = soft blob quads instead; pillows: 'low' (fewer, coarser) | 'full'; env: PMREM reflections;
+// shuffle: the richest shuffle allowed ('quick' | 'full'); edgeLight: the gold streak on falling edges and the glint on backs;
+// trails: points kept per card for the gold trails (0 = none); ripple: the wave through the carpet's pile; sparks: gold motes
 export const LEVELS = {
-  low: { msaa: true, shadows: 0, cardSize: 128, closeUp: false, bend: false, physical: false, normalMap: false, room: 'basic', figures: false, eyes: false, fire: false, parallax: false, env: false, shuffle: 'quick', edgeLight: false },
-  medium: { msaa: true, shadows: 1024, cardSize: 256, closeUp: false, bend: true, physical: false, normalMap: true, room: 'full', figures: true, eyes: false, fire: false, parallax: false, env: true, shuffle: 'full', edgeLight: false },
-  high: { msaa: true, shadows: 2048, cardSize: 256, closeUp: true, bend: true, physical: true, normalMap: true, room: 'full', figures: true, eyes: true, fire: true, parallax: true, env: true, shuffle: 'full', edgeLight: true }
+  low: { msaa: true, shadows: 0, cardSize: 128, closeUp: false, bend: false, physical: false, normalMap: false, sheen: false, pillows: 'low', env: false, shuffle: 'full', edgeLight: false, trails: 0, ripple: false, sparks: false },
+  medium: { msaa: true, shadows: 1024, cardSize: 256, closeUp: false, bend: true, physical: false, normalMap: true, sheen: false, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 5, ripple: true, sparks: false },
+  high: { msaa: true, shadows: 2048, cardSize: 256, closeUp: true, bend: true, physical: true, normalMap: true, sheen: true, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 10, ripple: true, sparks: true }
 };
 export const LEVEL_ORDER = ['low', 'medium', 'high'];
 export const CHOICES = ['auto', ...LEVEL_ORDER];

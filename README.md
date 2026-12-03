@@ -1,7 +1,7 @@
-# Living Room Poker
+# Home Poker
 
-No-limit Texas hold'em at a card table in a living room, against robots or with friends, in the browser. Play chips only: nothing
-can be bought, sold or cashed out (see the Terms in the game).
+No-limit Texas hold'em on a cream carpet ringed with floor cushions, against robots or with friends, in the browser. Play chips
+only: nothing can be bought, sold or cashed out (see the Terms in the game).
 
 - **Play alone**: cash tables at three stakes and a six-player sit & go, against six robots with their own styles, at Easy, Normal
   or Hard.
@@ -10,6 +10,14 @@ can be bought, sold or cashed out (see the Terms in the game).
 - **Play with friends**: each player on their own phone, tablet or computer, in a [p3p2](https://github.com/doublependu/p3p2) room.
   A TV or laptop can be the table. Every card is committed to with a hash before the deal, and each player's cards are sealed
   (ECDH + AES-GCM) so that only they can read them.
+- **Cards you can read**: big indexes, the board and shown hands drawn larger, your own cards held up in front of you. Zoom with the
+  wheel, a pinch, the zoom button or Z, and drag to look around; a tap on the board, a shown hand or the pot frames it. The mouse
+  never tilts the view.
+- **A pause after the showdown**: the result card says who won what and your result, and waits for **Next hand** (Enter, Space or
+  N). With Hints on, **Why?** explains the result: the hand that won, and the card that decided it. "Carry on" in Settings skips the
+  wait.
+- **A shuffle worth watching**: the air riffle, the wash, the strip and spring, the helix, and a new pack to open each session,
+  with gold trails, a ripple through the carpet and sparks on the richer levels.
 - **Runs on what people have**: interactive in about a second, on integrated graphics and entry-level phones. The game measures the
   device and picks Low, Medium or High graphics, which you can change in Settings.
 
@@ -18,8 +26,8 @@ can be bought, sold or cashed out (see the Terms in the game).
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm run build      # dist/ for hosting, dist/living-room-poker.html as one file; checks the size budget
-npm test           # rules, evaluator, robots, the room protocol
+npm run build      # dist/ for hosting, dist/home-poker.html as one file; checks the size budget
+npm test           # rules, evaluator, why a hand won, robots, the room protocol, the shuffle shows
 ```
 
 ## Checks
@@ -37,14 +45,16 @@ The play scripts drive the installed Chrome (`playwright-core`, channel `chrome`
 | `npm run loadtime` | Time to interactive on a laptop, a phone and a slow phone; fails above 4 s |
 | `npm run perf` | Frame times while cards move, at each level, with the CPU slowed and in software rendering |
 | `npm run mp` | A room on a local p3p2 server (Docker `p3p2/p3p2:0.2.0`): a table screen, three players, two robots, a reload, a dropped connection and a frozen dealer, with a check that nobody receives anyone else's cards |
-| `npm run look -- phone low` | Screenshots of the menu and a hand |
+| `npm run look -- phone low` | Screenshots of the menu and a hand to its showdown at each level (or one), with 1:1 crops of the plates, tags and result card |
+| `npm run reel -- laptop` | A video per level of every shuffle show and an all-in runout with the turn and river squeezed, for review |
 
 ## Multiplayer
 
 Rooms need a p3p2 server: a free temporary one at [hub.p3p2.me](https://hub.p3p2.me) (one room, up to 5 people, an hour), or
 [your own](https://maize.live/setup-p3p2.html). Its owner makes a room for the game's address and shares the invite link or QR code.
 One page deals each hand: the table screen if there is one, else whoever opened the room. The deal is checkable but that page
-could see the deck through developer tools, so use a table screen when it matters.
+could see the deck through developer tools, so use a table screen when it matters. After a showdown the room waits until everyone
+who's here has pressed Next hand, or 20 seconds; the table screen shows who it's waiting for.
 
 ## Deploy
 
