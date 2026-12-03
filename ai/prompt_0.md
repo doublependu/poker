@@ -1,7 +1,33 @@
 
 
-[Describe the game you want to make here]
+Make a poker game
 
+Render the cards in realistic 3D, as good as it is allowed on devices without impacting playability
+
+create some interesting visual effect on cards being shuffled
+
+the art on the card should have
+- the favicon logo on maize.live
+- the following two lines of text
+    - Maize.Live
+    - by Man & Bot
+    - font smaller than the logo 
+
+Create a living room environment on where the game happens
+
+1. offline mode, play with bots
+2. add a few tutorial modes with hint
+    - beginner: introduce the rules of the game
+    - intermediate:
+    - advanced: how to count cards
+3. investigate whether p3p2 can be used to implement multi player for this game
+    - players' cards need to be hidden from each other
+    - does that mean one of the players need to take on the "dealer" role?
+    - if this is possible then implement multiplayer
+
+Create chips, which are what you win and lose
+
+Add Terms & Conditions: these chips cannot be purchased or turned into real money
 
 
 
