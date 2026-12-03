@@ -1,0 +1,424 @@
+# Plan 1: Just the table, cards you can read, a showier shuffle, and a pause after the showdown
+
+Answers `ai/prompt_1.md`, and keeps to the Spec in `CLAUDE.md`.
+
+Nothing is implemented. This file is the only change to the repo.
+
+## Where things stand
+
+The numbers come from `ai/next_0.md` and the screenshots in `recordings/`.
+
+- **The living room.** `src/room/room.js` (490 lines) is loaded lazily and built in idle time. It holds the floor, rug, walls, window,
+  fireplace, sofa, bookshelf, lamp, plant and poster. `src/figures/robots.js` (227 lines) seats the robots in chairs on Medium and High,
+  and shows the chairs alone on Low. The menu looks at the room from the doorway (`roomPose` in `src/render/camera.js`).
+- **The room is most of what the GPU draws.** Medium and High take about 190 draw calls and 71 k triangles, against 41 and 11 k on Low.
+  Under SwiftShader, Medium and High run at 5 fps.
+- **The camera tilts with the mouse on High.** In `app.js`, a `pointermove` listener calls `stage.setParallax`.
+- **The felt has the mark on it.** `feltTexture()` in `src/table/table-mesh.js` draws a faint logo and "MAIZE.LIVE".
+- **Board cards are hard to read on a laptop.** In `recordings/look-…-laptop-medium/5-flop.png` (1280×720), a board card is about
+  42 px wide and 37 px tall on screen. The corner index is 12.5% of the card's height, so it ends up about 5 px tall. Upright phones
+  already get flat HTML cards over the board, because their board cards come out under 36 px wide (`src/ui/labels.js`).
+- **The shuffle stays small on screen.** `src/cards/shuffle.js` gathers, riffles, bridges, squares and cuts at the deck spot, (-0.30,
+  0.12) on the felt. Every 4th hand a spring or fan flourish replaces the riffle. The whole show stays within about a card's length of
+  the deck spot: about 100 px across on the laptop.
+- **The deal has no spin.** In `TableView.deal()` each card flies for 0.34 s on a 4 cm arc, 0.11 s after the one before. For the
+  board, one card is burned, then each card slides to its slot and flips.
+- **The next hand starts by itself.** Offline, `OfflineGame.betweenHands()` waits for the camera, then 1.1 s, then deals again. In
+  multiplayer the next hand starts 4.5 s after the last op (`BETWEEN_MS`). In the lessons, the scripts say why a hand won in their own
+  words, and only some of them do.
+- **Moving the camera redraws the shadows.** `applyPose()` marks the shadow map dirty on every camera move. A zoom gesture would then
+  redraw the shadow map on every frame, though the lamp's shadows don't depend on the camera at all.
+
+## Prompt items
+
+| Prompt item | How | Part |
+|---|---|---|
+| Issue 1: the cards on the table are too small to read | Bigger corner indices, board and shown cards drawn 1.25× real size, and a steeper camera. The target is a board index at least 12 px tall at 1280×720, up from about 5 px | 2 |
+| Issue 1: zoom in on part of the table | Wheel, pinch and drag to zoom and pan. A tap on the board, a shown hand or the pot zooms to it, and a magnifier button and the Z key do too. At a showdown the camera frames the board and the shown hands | 2 |
+| Feature 1: remove the environment | The room and its furniture go, along with the robots and chairs (Decision 1). The table sits under its lamp in the dark | 1 |
+| Feature 2: just the green table; no tilting with the mouse; no logo or text on the table | Parallax and the menu's room view are gone. The camera moves only when you zoom, at a showdown, or when the screen turns. The felt keeps its betting line and loses the mark | 1 |
+| Feature 3: better shuffling and dealing, inspired by real shuffles, fancy | Five shuffle shows staged in front of the table, where they look larger. Light trails, edge light and a light ring on the felt. Cards are dealt with spin and skid, the flop is spread like a casino dealer does it, and an all-in runout squeezes its cards | 4 |
+| Feature 4: after the showdown, wait for a button before the next hand | A result card with **Next hand** (Enter, Space or N). Hands won without a showdown carry on as now. In multiplayer, the next hand waits until everyone has pressed Next or 20 s have passed | 3 |
+| Feature 4: in tutorial mode, explain why someone wins | `src/poker/explain.js` compares the hands: their categories, the kicker that decides, the board playing, side pots. Pip says it after every showdown in the lessons and practice hands | 3 |
+| Spec: load time and weak devices | The room's removal pays for the new effects. Effects are gated by level, and the budget, load-time and perf checks run again | 1, 4, 5 |
+
+## Decisions
+
+Tell me if you want any of these changed. Decisions 1, 4 and 9 are the ones I most want you to confirm.
+
+1. **The robots and chairs go too.** "Just keep the green table" reads as the table and nothing else, and robots without chairs or a
+   room would float in the dark.
+   - **What's lost.** Plan 0's Decision 9 put a robot in each seat, after "Man & Bot". Each name plate keeps the robot's colour, and
+     the plate's "thinking" state (already there) stands in for the spinning ring.
+   - **Pip** becomes just the speech bubble.
+   - If you want the robots kept, I'd keep them on Medium and High as busts behind the rail, with no chairs.
+2. **The table under its lamp in the dark.**
+   - **Around the table.** No floor, legs or pedestal: the background is near-black with a faint vignette, drawn once.
+   - **Light.** The warm pendant stays as the key light, so the felt glows and the rail fades off into the dark.
+   - **Reflections.** The reflection environment on Medium and High stays. It's three's `RoomEnvironment`, which is never seen; it only
+     gives the chips and clearcoat something to reflect.
+3. **The camera moves only for a reason.** No parallax, no room view behind the menu (the menu sits over the table), and no drift
+   when idle. The camera moves in four cases:
+   - you zoom;
+   - a showdown;
+   - the start of a hand, which brings it back to your seat;
+   - the screen turning.
+4. **Cards are drawn for reading, not exact realism.** "This is a computer simulation" allows it.
+   - **Jumbo corner indices on every face.** The rank goes from 12.5% to about 21% of the card's height, with the suit under it, as on
+     jumbo-index decks. The pips and court art move inwards to make room, and the 10 is drawn condensed.
+   - **The board and shown hands are drawn at 1.25× real size.** The board's slots are spaced out to suit. Opponents' face-down cards
+     and the deck stay real size.
+5. **Zoom steepens the view as it closes in**, from about 45° to about 68°, so cards look more square-on and are easier to read. It's
+   tied to the zoom level, never to the mouse. Zoom goes up to about 4×, set per screen so that a board card can fill about a fifth of
+   the screen's height.
+6. **The game waits after showdowns only.** A hand won by everyone folding carries on after a short pause, as now. Waiting after every
+   folded preflop would be tedious. Settings gets "After a showdown: Wait for me / Carry on", which defaults to Wait for me.
+7. **Multiplayer gets a `ready` op.** The next hand starts when every seated person has pressed Next, or after 20 s. One player who
+   walks away then can't hold up the table. Hands won by folds keep the 4.5 s gap. This changes the ops, so `game.version` goes up, and
+   players on an older deploy can't share a room with players on the new one.
+8. **Who gets explanations.** They come automatically in the lessons and practice hands, which are the tutorial mode. In ordinary play,
+   when Hints are on, the result card also has a **Why?** button with the same text. That's a small step beyond the prompt, and costs
+   nothing, since the text is already there.
+9. **The shuffle is a rotation of shows, about 3 s each at normal speed.**
+   - **The rotation.** The first hand of a session opens a new pack and then does the air riffle. After that it's the air riffle on most
+     hands, and every third hand one of the wash, the strip and spring, or the helix in turn.
+   - **Settings.** Full, Quick (about 1.2 s) and Off stay. A tap still skips the show.
+   - **Faces.** They show only in the new-pack opening, because a shuffle that showed faces would look as if it could be tracked.
+10. **The deal still comes from the deck spot**, now with spin, skid and rhythm. Your two cards land in front of you, then lift and
+    turn up into your hand.
+11. **The title "Living Room Poker" no longer fits.** I'll keep it until you choose a name, since renaming is a find-and-replace.
+    p3p2's game id `living-room-poker` should stay whatever the title becomes: changing it would split rooms across deploys.
+
+## Design
+
+### Just the table (Part 1)
+
+- **Removed:**
+  - `src/room/room.js`, `src/figures/robots.js` and `tools/play/room-shots.mjs`;
+  - every `app.figures?.…` call, in `offline.js`, `tutorial/engine.js` and `net/room-game.js`;
+  - the parallax listener and `stage.setParallax`;
+  - the `room` view and `roomPose`;
+  - the table's legs and feet.
+- **The felt** keeps its fibre texture and betting line. The logo and "MAIZE.LIVE" go.
+- **Quality levels** drop `room`, `figures`, `eyes`, `fire` and `parallax`. They gain `trails`, `ring` and `sparks` (Part 4).
+- **The menu** sits over the table at your seat's view, with the deck squared and no chips.
+- **The test hook's `roomReady`** becomes `idleReady`, set once the deck's faces have all been drawn. `look.mjs`, `perf.mjs` and
+  `viewports.mjs` wait on it instead.
+- **Measure again:**
+  - **Draw calls and frame times.** I expect Medium and High to fall from about 190 draw calls to about 45.
+  - **Auto's first guess for phones.** If Medium now holds 60 fps with the CPU slowed 4× and does far better under SwiftShader, Auto
+    starts phones with 4 GB or more at Medium.
+
+### Readable cards (Part 2)
+
+- **Jumbo indices** in `drawFace()` (`src/cards/faces.js`), as in Decision 4. The four-colour deck still applies.
+- **A scale for each card.** `DeckView` poses gain a `scale` (it's always 1 today), used when the instance matrix is composed. Board and
+  shown cards use 1.25. The board's spacing goes from 7.4 to about 8.8 cm, so five cards span about 42 cm on a 172 cm felt. The bend in
+  the shader scales with the card.
+- **A steeper camera.** `fitCamera()`'s pitch goes from 42° to about 50° in landscape, and from 62° to about 66° in portrait. Both are
+  starting values, to be tuned by measurement. The far rail leaves the fit points, since nothing behind it needs framing now.
+- **The flat board on small screens** now turns on when the board's index would be under 10 px tall, not when a card is under 36 px
+  wide. It's the same idea, measured on what you actually read.
+- **Targets at your seat's view**, checked by a new step in `npm run viewports`, which projects a board card and reports its index
+  height:
+
+  | Screen | Index now | Target |
+  |---|---|---|
+  | Laptop 1280×720 | about 5 px | 12 px or more |
+  | Desktop 1920×1080 | (to measure) | 16 px or more |
+  | Landscape phone 844×390 | (to measure) | 10 px or more |
+  | Upright phone | flat HTML cards | unchanged |
+
+### Zoom (Part 2)
+
+A new `src/render/view-control.js` works out the camera's pose from your seat's view (the "home" pose), a zoom level `z` from 1 to
+about 4, and a focus point on the felt:
+
+- distance = home distance / `z`;
+- the pitch moves towards 68° as `z` rises (Decision 5);
+- the focus point is clamped inside the felt, and snaps back to home below `z` = 1.03.
+
+**Input on the canvas** (pointer events; the canvas already has `touch-action: none`):
+
+| Input | Desktop | Touch |
+|---|---|---|
+| Zoom | Wheel, towards the cursor: the felt point under the cursor stays under it | Pinch, around the fingers' midpoint |
+| Pan when zoomed | Drag | One-finger drag; two fingers while pinching |
+| Look closer | Click the board, a shown hand or the pot: the camera glides to frame it | Tap the same |
+| Back | Click anywhere when zoomed, `0`, or the magnifier button | Tap anywhere when zoomed, or the magnifier button |
+| Keys | `Z` toggles the board view; `+` and `-` zoom about the centre | - |
+
+- **Tap or drag.** A press that moves more than 6 px is a drag, and one that doesn't is a tap. While the shuffle runs, a tap still
+  skips it.
+- **Easing.** Wheel and pinch ease in with a critically damped spring. Taps glide in about 0.4 s.
+- **The magnifier button** sits under the pause button during play, and turns into a "fit" icon when zoomed.
+- **Your cards.** They hang from the camera, so they stay put on screen as you zoom. Past 1.5× they tuck halfway down the screen's edge,
+  out of the way, and a tap on them lifts them back.
+- **Name plates for seats off screen** turn into small chips at the screen's edge, with the name and stack and an arrow towards the
+  seat. The chip of whoever is acting pulses.
+- **When the camera moves by itself:**
+  - **The start of a hand** returns it home, so you see the shuffle and the deal.
+  - **At a showdown** it glides to frame the board and every shown hand, and stays there while the result card waits (Part 3). This
+    replaces the old dolly, which ran on Medium and High only: a camera move costs nothing, so it now runs at every level. With
+    reduced motion it cuts instead of gliding.
+  - **When the screen turns** it keeps the zoom and focus, clamped to the new shape.
+- **Shadows.** Camera moves stop marking the shadow map dirty. Only moving cards and chips do.
+- **Test hook.** `state().zoom` gives `{ z, focus, tucked }`, and `__poker.zoom(z, x, z)` sets it from the scripts.
+
+### Next hand (Part 3)
+
+- **The result card** (`ActionBar.showResult`) sits where the action bar goes.
+  - **The outcome**, one line per pot: "Rivet wins 340 with a flush, ace high", or "Main pot: Rivet · Side pot: Volt".
+  - **Your result for the hand**, + or −.
+  - **The buttons.** **Next hand** is the main one (Enter, Space or N). **Why?** shows when Hints are on.
+  - **Busted at a cash table.** Rebuy and Leave replace Next hand, as now.
+  - **Sit & go.** A blinds-up note when it applies. When you're out, the results screen as now.
+- **While it waits:**
+  - the camera holds the showdown frame, and you can zoom and pan;
+  - the winning five cards glow, and losing hands dim (a new dim value in the card shader's effects);
+  - plates name each hand shown (already there);
+  - Pause works as usual.
+- **`OfflineGame.betweenHands()`** waits on the card when the hand went to a showdown and the setting is "Wait for me". Otherwise it
+  carries on as now. `fast` (the play scripts) can still skip it.
+- **Multiplayer** (Decision 7):
+  - `state.js` gains a `ready` op `{ no }`, accepted only from a seat's owner, and the reducer keeps who is ready for each hand.
+  - The dealing page starts the next hand when every seated person who is here or away is ready, or 20 s after the showdown.
+  - The table screen shows "Waiting for Ana, Ben · 14 s".
+  - Unit tests cover the op, and `npm run mp` presses Next.
+
+### Why someone wins (Part 3)
+
+`src/poker/explain.js` is pure and unit-tested. Given the board, the shown hands, the mucked seats and the pots, it returns each
+player's best five, the hand's name, and sentences like these:
+
+| Case | Sentence |
+|---|---|
+| Different kinds of hand | "Rivet's flush beats your straight: a flush ranks above a straight." |
+| Same kind, decided by rank | "Both have a straight; Rivet's runs to the king, yours to the ten." |
+| Same pair, decided by the kicker | "Both have a pair of kings. Next comes the best other card: Rivet's ace beats your queen." |
+| Two pair, decided by the fifth card | "Both have kings and sevens; the fifth card decides: Rivet's ace beats your jack." |
+| Full houses | "Both have a full house; the three of a kind counts first: queens beat nines." |
+| The board plays | "The best five for both of you are the five on the board: the pot is split." |
+| A tie | "Same five ranks, and suits never break a tie: split pot." The odd chip is explained too |
+| Side pots | "Main pot (all four players): Rivet. Side pot (you and Volt, because Rivet was all in for less): Volt." |
+| Mucked hands | "Gasket didn't show, so their cards couldn't win." |
+
+It works from the evaluator's packed score: it finds the first rank that differs and names what that rank means for the category
+(the pair, the kicker, the top card of a straight, and so on).
+
+- **In the lessons.** `LessonTable.play()` ends a hand that reached a showdown with Pip giving the explanation. The facts box lists each
+  player's best five and hand name, and the deciding cards glow. A lesson whose script already explains its own showdown (b2 does) can
+  opt out with `explain: false` on `deal()`. Its wording is then checked against the generated text, and the generated text wins where
+  it's clearer.
+- **In practice hands** (the lessons' free play), the result card shows Pip's explanation by itself.
+- **In ordinary play, with Hints on**, the result card's **Why?** button shows the same text.
+
+### The shuffle (Part 4)
+
+**Staging.** A show plays at a stage point placed a third of the way from the table's centre towards the camera, tilted to face it. It
+then looks about 1.4-1.5× larger than a deck on the felt (an estimate), with a gap above the empty board. The stage comes from the
+camera's pose, so it works on an upright phone and on the table screen. When the show ends, the deck glides down to the deck spot.
+
+**The shows** (lengths at normal speed):
+
+| Show | After | Steps |
+|---|---|---|
+| A. **Air riffle** (the main one, about 2.8 s) | The riffle and bridge | **Gather**: cards sweep in on curved paths, the farthest first, and spiral into a squared deck. **Rise** to the stage. **Split** into two halves that slide apart and turn inwards, with a small dip first. **Bow**: both halves bend. **Riffle**: cards drop from each half in turn, in clumps of 1-3, each falling with a flutter and a twist, and interleave in mid-air. The edges light up, and the middle runs at 60% speed before catching up. **Bridge**: the merged deck arches, a glint sweeps the backs, and the deck cascades flat from one end in a wave. **Square** with a springy snap and a ring of light on the felt below. **Cut**: one Charlier cut, the deck opening like a book and the bottom half swinging over. **Settle** onto the deck spot |
+| B. **Wash** (about 3 s) | The casino scramble | The deck bursts out across the felt in a spiral, face down, each card spinning. The cards swirl in two eddies turning opposite ways, with trails showing the flow. Then they spiral into the centre ever faster, landing one on another in a column that snaps square |
+| C. **Strip and spring** (about 2.8 s) | The overhand and the spring flourish | At the stage, five or six packets of random size hop from the top of one pile to another, with a little overshoot. Then the cards spring from one side to the other in a high ribbon, each bowed, the ribbon slightly twisted, with trails |
+| D. **Helix** (about 3 s) | The riffle's two halves, drawn the way a computer would | Cards peel off the deck into a turning double helix, one strand for each half, along the screen's vertical. The strands braid together while the light catches the logo on each back, and the helix collapses top-down into a squared deck |
+| E. **New pack** (the first hand of a session, then A) | Spreading a new deck | The deck spreads face up across the felt in a long arc, in new-deck order. A wave turns them face down like dominoes, with a light following the wave, and then they're swept up |
+
+- **Quick** gathers and riffles flat on the felt, with no stage or bridge: about 1.2 s. **Off** only gathers.
+- **Reduced motion** gets Quick.
+- **The rotation** follows Decision 9. `?shuffle=wash` (and the other names) forces a show, for the scripts and for review.
+
+**Effects, gated by level:**
+
+| | Low | Medium | High |
+|---|---|---|---|
+| The five shows | Yes, without the bend (cards slide where they would bow) | Yes | Yes |
+| Light trails | - | Short (5 points) | Long (10 points) |
+| Edge light and logo glint | - | Yes | Yes, and the clearcoat glint |
+| Ring of light on the felt | - | Yes | Yes |
+| Sparks (≤ 120 gold motes at the snaps) | - | - | Yes |
+
+- **Trails** (`src/cards/trails.js`) are one additive ribbon mesh. Each card keeps its last N positions, and each segment fades with
+  age and with how fast the card is moving. It's hidden, so it costs nothing, when nothing moves.
+- **The ring** (`src/table/ripple.js`) is one quad on the felt with an expanding-ring shader. **The sparks** are one `Points` mesh. The
+  show adds at most 3 draw calls to the deck's 1.
+- **Sound** (`src/audio/sound.js`):
+  - the riffle becomes grains timed to each clump;
+  - a whoosh for the wash and the spring;
+  - a snap for squaring;
+  - a flick for each card dealt.
+- **The choreography toolkit** (`src/cards/choreo.js`):
+  - Bézier and arc paths, spin, damped springs with overshoot, and stagger helpers;
+  - `drive(duration, (t) => …)`, which poses all 52 cards from a single tween. The wash and the helix need this, and it's cheaper than
+    52 promises;
+  - the existing `deck.move()` stays for single cards.
+- **Peeling** (for the squeeze below) needs a bend that lifts from one end instead of bowing about the middle. The card shader gains a
+  bend centre, set per card.
+- **The show is only a show**, as now: the deal's order comes from the dealer's crypto shuffle. The show's randomness comes from
+  `showRng`, which is seeded in tests.
+
+### The deal (Part 4)
+
+- **Dealt to a seat.** The top card slides off the deck and is pitched low over the felt: a 1-1.5 cm hop and 1 to 1.5 turns of spin,
+  slowing hard (ease-out) and skidding a few millimetres past its place before settling back. Cards follow each other about 0.09 s
+  apart, with short trails on Medium and High.
+- **Your two cards** land in front of you, then lift and turn face up into your hand in one movement. They peek at a corner first on
+  Medium and High.
+- **The flop** is spread the way a casino dealer does it:
+  1. the burn card is flicked to the burn pile, spinning;
+  2. three cards slide together as a packet to the first slot, face down;
+  3. the packet turns over as one, bending;
+  4. the cards spread to their three slots.
+- **The turn and river.** Burn, slide face down, then a flip with a bend and a light sweeping across the face.
+- **An all-in runout** (no more betting possible): the turn and river are squeezed. The card peels up from its near end, holds for
+  0.4 s, then flips. On Low it just flips.
+- **At the showdown**, shown hands turn over with a bend, in show order. The winning five lift 2 mm and glow, the losing hands dim, and
+  the chips arc to the winner as now.
+- **Speed and skipping.** Everything scales with the speed setting. A tap skips the shuffle, not the deal.
+
+### Size and frames
+
+- **Size.** The shows, effects and zoom should add about 12-16 KB gzip before play (an estimate). The room and robots were lazy, so
+  they didn't count. That makes about 215 KB against the 260 KB budget.
+- **Frames.** Each frame of a show updates 52 matrices and up to 52 trails on the CPU, plus at most 4 draw calls. The room took about
+  150, so the shows should cost far less than the room did.
+- **Targets** for `npm run perf` during every show:
+  - 60 fps at every level on this PC;
+  - Low at 30 fps or more with the CPU slowed 6×;
+  - Auto still stepping down under SwiftShader.
+
+## Parts
+
+Each part leaves the game playable.
+
+### Part 1: Just the table
+
+The room, robots, chairs and parallax are removed. The felt loses its mark, the background goes dark, the lights are tuned, the menu
+sits over the table, the quality flags are trimmed, and the scripts' `idleReady` replaces `roomReady`. Perf and Auto's guess are
+measured again.
+
+**Done when**: the menu and a hand show only the table, nothing logs an error, and `npm run perf` and `npm run viewports` pass with the
+new numbers recorded.
+
+### Part 2: Readable cards and zoom
+
+The jumbo indices, the 1.25× board and shown cards, the steeper camera and the new threshold for the flat board. Then
+`view-control.js` and its input, the magnifier button and keys, your cards tucking, edge chips for plates, the showdown frame, and no
+shadow redraws on camera moves.
+
+**Done when**:
+
+- `npm run viewports` reports index heights at or above the targets.
+- A new zoom step in `viewports.mjs` passes:
+  - wheel, pinch (CDP touch events with two points) and drag change `state().zoom`;
+  - a tap on the board frames it;
+  - turning the phone while zoomed keeps the zoom;
+  - the page itself never zooms (`visualViewport.scale` stays 1).
+
+### Part 3: Next hand and why
+
+The result card, the setting, the wait in `OfflineGame`, the multiplayer `ready` op, `explain.js` with tests, Pip's explanations in the
+lessons and practice hands, and **Why?** in ordinary play when Hints are on.
+
+**Done when**:
+
+- `npm test` passes, with new tests for `explain.js` (every case in the table above) and for the `ready` op.
+- `npm run lessons` finishes every lesson.
+- `npm run play` presses Next hand.
+- `npm run mp` passes.
+
+### Part 4: The shuffle and the deal
+
+The toolkit, the five shows, the rotation, trails, ring, sparks, sounds, the peel bend, and the new deal, flop, turn, river, squeeze and
+showdown moves.
+
+**Done when**:
+
+- A new `tests/shuffle.test.mjs` passes. It runs each show on a stand-in deck with a stepped clock, and checks that every card ends
+  squared on the deck spot, face down and unbent, as a permutation of the 52, with no NaN poses.
+- `npm run perf` meets the targets above.
+- A hand still takes 20-40 s at normal speed.
+
+### Part 5: Checks, a reel, and next_1.md
+
+- **Every check runs again**: test, play, lessons, viewports, perf, loadtime, mp and the budget.
+- **Screenshots.** `npm run look` takes screenshots at each level.
+- **A reel for you.** A new `tools/play/reel.mjs` records each shuffle show, a deal, a squeezed runout and a showdown frame at Low,
+  Medium and High into `recordings/`, which isn't committed, for you to review. "Fancy" is a matter of taste, so expect a round of
+  changes after you've watched it.
+- **Then** `ai/next_1.md`.
+
+## Not verified
+
+- **Gestures on real phones.** iOS Safari's pinch, with page zoom blocked through `gesturestart`, and Android Chrome. Touch is emulated
+  here with CDP.
+- **Weak GPUs.** The trails' cost there is estimated from CPU throttling and SwiftShader, as in plan 0.
+- **Every size and length in this plan is an estimate** until it's measured: the zoom range, the pitch, the 1.25× scale, the shows'
+  lengths and the KB.
+
+## Risks
+
+1. **Fancy is taste.** The reel and the `?shuffle=` switch make a review round quick.
+2. **Shows that drag after many hands.** Each is capped at about 3 s and rotates, a tap skips it, and Quick and Off remain. The hand
+   time stays measured.
+3. **Taps that mean two things**: skipping the shuffle, looking closer, and going back. The 6 px threshold and a clear order of
+   precedence handle it (a shuffle running, then zoomed, then a region under the tap). The zoom tests cover each case.
+4. **The jumbo indices change how the cards look.** I'll put before-and-after screenshots in `next_1.md`.
+5. **Losing the robots loses character** (Decision 1). The plates keep each robot's colour, and the robots can come back as busts if
+   you want them.
+6. **The protocol change** splits rooms between old and new deploys. The bumped `game.version` keeps them apart cleanly instead of
+   mixing them.
+
+## Files
+
+```
+src/room/room.js               deleted
+src/figures/robots.js          deleted
+tools/play/room-shots.mjs      deleted
+src/app.js                     no room, figures or parallax; menu over the table; magnifier button; idleReady; result-card wiring
+src/quality.js                 drop room/figures/eyes/fire/parallax; add trails/ring/sparks
+src/render/stage.js            no room view or parallax; poses come from view-control; camera moves don't redraw shadows
+src/render/camera.js           steeper fit, no far-rail point, no roomPose; showdown frame from the shown cards
+src/render/view-control.js     new: zoom, focus, gestures, taps, keys
+src/render/lights.js           tuned for a table in the dark; background vignette
+src/table/table-mesh.js        felt without the mark; no legs or feet
+src/table/layout.js            board spacing for 1.25× cards; the stage point
+src/table/ripple.js            new: the ring of light on the felt
+src/cards/faces.js             jumbo indices
+src/cards/deck-view.js         per-card scale; dim; peel centre
+src/cards/material.js          peel bend; dim
+src/cards/choreo.js            new: paths, springs, stagger, drive()
+src/cards/shuffle.js           the five shows and the rotation (split into src/cards/shows/ if it grows past ~400 lines)
+src/cards/trails.js            new: light trails
+src/cards/sparks.js            new: High's motes
+src/game/view.js               new deal, flop spread, turn/river flip, squeeze, showdown reveal; tucking your cards
+src/game/presenter.js          showdown frame; result lines
+src/game/offline.js            waits on the result card; no figures
+src/ui/actions.js              showResult()
+src/ui/labels.js               edge chips when zoomed; board threshold by index height
+src/ui/style.css               result card, edge chips, magnifier
+src/audio/sound.js             riffle grains, whoosh, snap, flick
+src/save.js                    afterShowdown setting
+src/poker/explain.js           new: why a hand wins
+src/tutorial/engine.js         explanation after showdowns; no figures
+src/tutorial/lessons.js        opt-outs and wording where a lesson explains its own showdown
+src/tutorial/coach.js          Why? text
+src/net/state.js               ready op
+src/net/room-game.js           waits for ready or 20 s; no figures; game.version bump
+tests/explain.test.mjs         new
+tests/shuffle.test.mjs         new
+tests/net.test.mjs             ready op
+tools/play/viewports.mjs       index heights; zoom checks
+tools/play/run.mjs             presses Next hand
+tools/play/lessons.mjs         gets through Pip's explanations
+tools/play/mp.mjs              presses Next
+tools/play/look.mjs, tools/perf.mjs   idleReady; perf for each show
+tools/play/reel.mjs            new: recordings of the shows for review
+README.md                      no living room; zoom and Next hand
+ai/next_1.md                   written at the end of Part 5
+```
