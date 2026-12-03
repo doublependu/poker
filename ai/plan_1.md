@@ -1,4 +1,4 @@
-# Plan 1: Home Poker on a cream carpet, cards you can read, a showier shuffle, and a pause after the showdown
+# Plan 1: Home Poker on a cream carpet ringed with pillows, cards you can read, a showier shuffle, and a pause after the showdown
 
 Answers `ai/prompt_1.md`. It also covers the rename asked for in chat: the game becomes "Home Poker", with the multiplayer game id
 `home-poker`. It keeps to the Spec in `CLAUDE.md`.
@@ -55,6 +55,8 @@ The numbers come from `ai/next_0.md` and the screenshots in `recordings/`.
 | Rename (asked in chat): "Home Poker", game id `home-poker` | Title, menu, page text, package name and single file (`dist/home-poker.html`). The p3p2 id becomes `home-poker`. Saves keep their keys | 1 |
 | Feature 1: remove the environment | The room and its furniture go, along with the robots and chairs (Decision 1) | 1 |
 | Feature 2: replace the green table with a creamy white carpet | The whole table goes: felt, rail, wood and legs. A plush cream carpet fills the view, with a soft sheen on High. Cards and chips cast shadows at every level, so white faces stand out on cream | 1 |
+| Feature 2: pillows of different sizes and colours round the play area | About 16 pillows of four kinds in a loose ring where the rail was. A floor cushion at each seat takes that player's colour. The ring opens at your seat | 1 |
+| Feature 2: the mouse doesn't tilt anything | High's parallax goes. Zooming moves the camera towards the point without tilting it, and nothing else follows the pointer | 1, 2 |
 | Feature 5: card back, no text, just the logo | `drawBack()` loses both lines. The logo is centred and larger. The border, the kernel lattice and the gold rule stay | 2 |
 | Issue 1: the cards on the table are too small to read | Bigger corner indices, board and shown cards drawn 1.25× real size, a faint edge on faces, and a steeper camera. The target is a board index at least 12 px tall at 1280×720, up from about 5 px | 2 |
 | Issue 1: zoom in on part of the table | Wheel, pinch and drag to zoom and pan. A tap on the board, a shown hand or the pot zooms to it, and a magnifier button and the Z key do too. At a showdown the camera frames the board and the shown hands | 2 |
@@ -67,38 +69,44 @@ The numbers come from `ai/next_0.md` and the screenshots in `recordings/`.
 
 Tell me if you want any of these changed. Decisions 1-4 are the ones I most want you to confirm.
 
-1. **The robots and chairs go too.** They were built around the table: sitting in chairs, with their hands on the rail. With the room
-   and the table gone, they'd have nothing to sit at.
+1. **The robots and chairs go too.** They were built around the table: sitting in chairs, with their hands on the rail. Without the
+   table and the chairs they'd need new poses. The floor cushions, one in each player's colour, now show who sits where.
    - **What's lost.** Plan 0's Decision 9 put a robot in each seat, after "Man & Bot". Each name plate keeps the robot's colour, and
      the plate's "thinking" state (already there) stands in for the spinning ring.
    - **Pip** becomes just the speech bubble.
-   - If you want the robots kept, I'd seat them cross-legged at the edge of the carpet on Medium and High.
-2. **The carpet fills the view**, so no edge of it ever shows and nothing lies beyond it.
+   - If you want the robots kept, I'd seat them cross-legged on their floor cushions on Medium and High.
+2. **The carpet fills the view**, so no edge of it ever shows and nothing lies beyond it. The pillows frame the play area, not an edge
+   of the carpet.
    - **Colour.** A warm cream, a step darker than the card faces (around `#ece2cd` against the faces' `#fbf8f0`), so a face-up card
-     still stands apart. Shadows and a faint edge on the faces (Decision 4) do the rest.
+     still stands apart. Shadows and a faint edge on the faces (Decision 5) do the rest.
    - **Light.** Soft, warm and even, with a gentle falloff towards the screen's edges.
    - The alternative is a rug with bound edges on a dark floor. That would bring back a bit of a room, so I'd rather not.
-3. **The mouse tilt stays on High.** The prompt no longer asks to stop it, so High keeps its slight parallax. It's switched off while
-   you zoom or drag. Tell me if you still want it gone. Otherwise the camera moves in five cases:
-   - you zoom;
-   - a showdown;
-   - the start of a hand, which brings it back to your seat;
-   - the screen turning;
-   - the parallax.
+3. **Pillows ring the play area and mark the seats.**
+   - **The ring.** A large floor cushion at each other seat, in that player's colour (the same as their name plate). Smaller throw
+     pillows, lumbar pillows and round poufs sit between them, in a warm palette that stands out on cream.
+   - **Your seat.** The ring opens there. You're sitting there, and pillows between the camera and the cards would block your view.
+   - **Placement.** It comes from a fixed seed, so it looks casual but is the same every time.
+4. **Nothing follows the mouse.**
+   - **No parallax.** High's slight parallax goes.
+   - **Zooming doesn't tilt.** The wheel is the mouse too, so zooming moves the camera straight towards the point you're looking at,
+     keeping its angle.
+   - **Zoom range.** Up to about 4×, set per screen so that a board card can fill about a fifth of the screen's height.
+   - **When the camera moves.** Only in four cases:
+     - you zoom or pan;
+     - a showdown;
+     - the start of a hand, which brings it back to your seat;
+     - the screen turning.
 
-   The menu's room view goes with the room: the menu sits over the carpet.
-4. **Cards are drawn for reading, not exact realism.** "This is a computer simulation" allows it.
+     The menu's room view goes with the room: the menu sits over the carpet.
+5. **Cards are drawn for reading, not exact realism.** "This is a computer simulation" allows it.
    - **Jumbo corner indices on every face.** The rank goes from 12.5% to about 21% of the card's height, with the suit under it, as on
      jumbo-index decks. The pips and court art move inwards to make room, and the 10 is drawn condensed.
    - **The board and shown hands are drawn at 1.25× real size.** The board's slots are spaced out to suit. Opponents' face-down cards
      and the deck stay real size.
    - **A faint grey edge** (1% of the card's width) runs inside every face, so white cards don't merge into the cream carpet.
-5. **The back has the logo only.** The two lines go. The logo moves from 40% of the height to the centre, and grows from 45% to about
+6. **The back has the logo only.** The two lines go. The logo moves from 40% of the height to the centre, and grows from 45% to about
    60% of the width. The white border, the dark green kernel lattice and the gold rule stay. This drops plan 0's two lines, as the
    prompt now asks. The favicon already shows the logo only, so it doesn't change.
-6. **Zoom steepens the view as it closes in**, from about 50° to about 68°, so cards look more square-on and are easier to read. It's
-   tied to the zoom level, never to the mouse. Zoom goes up to about 4×, set per screen so that a board card can fill about a fifth of
-   the screen's height.
 7. **The game waits after showdowns only.** A hand won by everyone folding carries on after a short pause, as now. Waiting after every
    folded preflop would be tedious. Settings gets "After a showdown: Wait for me / Carry on", which defaults to Wait for me.
 8. **Multiplayer gets a `ready` op.** The next hand starts when every seated person has pressed Next, or after 20 s. One player who
@@ -148,8 +156,10 @@ Tell me if you want any of these changed. Decisions 1-4 are the ones I most want
 
 - **Removed:**
   - `src/room/room.js`, `src/figures/robots.js` and `tools/play/room-shots.mjs`;
-  - every `app.figures?.…` call, in `offline.js`, `tutorial/engine.js` and `net/room-game.js`;
+  - every `app.figures?.…` call, in `offline.js`, `tutorial/engine.js` and `net/room-game.js`. Where seats change, the call becomes
+    `app.pillows.colour(…)`, which recolours the floor cushions;
   - the `room` view and `roomPose`;
+  - the parallax: the `pointermove` listener in `app.js` and `stage.setParallax`;
   - the whole table in `src/table/table-mesh.js`: felt, racetrack, rail, apron, legs and feet. The logo and text on the felt go with
     it.
 - **The carpet** (`src/table/carpet.js`):
@@ -161,8 +171,9 @@ Tell me if you want any of these changed. Decisions 1-4 are the ones I most want
     `sheen`, three's fabric term, so the pile catches the light at low angles.
   - **The ripple** (Decision 12) lives in its shader. Two uniforms, a centre and a start time, bend the normals in an expanding ring and
     shade it a little, so the pile looks as if a wave pressed it flat.
-- **Nothing marks the seats.** The old felt's betting line goes with the felt. Chips, cards and plates show where each player sits, and
-  the old felt outline stays only as an invisible ring in `layout.js`.
+- **The pillows mark the seats.** The old felt's betting line goes with the felt. The floor cushions (below), chips, cards and plates
+  show where each player sits. The old felt outline stays as an invisible ring in `layout.js`: it bounds the play area, the zoom and the
+  pillows.
 - **Light** (`src/render/lights.js`):
   - **The key light.** The warm light from above stays as the key light and the shadow caster, wider and softer.
   - **Fill.** The hemisphere light is brighter.
@@ -172,33 +183,76 @@ Tell me if you want any of these changed. Decisions 1-4 are the ones I most want
 - **Shadows at every level:**
   - **Medium and High** use the key light's shadow map, as now.
   - **Low** gets the soft blobs plan 0 promised (`src/table/blobs.js`): one instanced mesh of soft dark quads, under each card, each
-    chip pile and the button. That's 1 draw call, and it follows the poses each frame.
+    chip pile, the button and each pillow. That's 1 draw call, and it follows the poses each frame.
 - **What's drawn over the scene:**
   - **Plates, bet tags and the pot tag** become light (cream-white with dark text and a soft shadow), so they read on cream.
   - **The version tag** turns dark grey.
   - **The flat board cards** get a thin border.
   - The action bar, the panels and Pip's bubble keep their dark backgrounds.
-- **Quality levels** drop `room`, `figures`, `eyes` and `fire`, keep `parallax`, and gain `sheen`, `trails`, `ripple` and `sparks`
-  (Part 4).
-- **The menu** sits over the carpet at your seat's view, with the deck squared and no chips.
+- **Quality levels** drop `room`, `figures`, `eyes`, `fire` and `parallax`. They gain:
+  - `sheen`;
+  - `pillows`: how many pillows there are, and how finely they're shaped;
+  - `trails`, `ripple` and `sparks` (Part 4).
+- **The menu** sits over the carpet at your seat's view, inside the ring of pillows, with the deck squared and no chips. The floor
+  cushions take the colours of the robots shown on the menu.
 - **The test hook's `roomReady`** becomes `idleReady`, set once the deck's faces have all been drawn. `look.mjs`, `perf.mjs` and
   `viewports.mjs` wait on it instead.
 - **Measure again:**
-  - **Draw calls and frame times.** I expect Medium and High to fall from about 190 draw calls to about 40, now that the table goes too.
+  - **Draw calls and frame times.** I expect Medium and High to fall from about 190 draw calls to about 45, with the pillows' 4
+    included.
   - **Auto's first guess for phones.** If Medium now holds 60 fps with the CPU slowed 4× and does far better under SwiftShader, Auto
     starts phones with 4 GB or more at Medium.
 
+### Pillows round the play area (Part 1)
+
+- **Where.** In a loose ring just outside the play area, where the table's rail used to be.
+  - **At your seat** the ring opens (Decision 3).
+  - **On the table screen**, the multiplayer view from above where every seat is shown, the ring closes all the way round.
+- **What.** About 16 pillows of four kinds:
+
+  | Kind | Size | Where |
+  |---|---|---|
+  | Floor cushion, square, with a button tuft in the middle | about 60 × 60 × 14 cm | One at each other seat, in that seat's colour |
+  | Throw pillow | 40-50 cm square, 12 cm thick | Two or three in each gap between seats |
+  | Lumbar pillow | about 30 × 50 cm | Here and there among the throw pillows |
+  | Round pouf | about 45 cm across | At the ends of the long sides |
+
+  Sizes vary by up to 15%. Each pillow lies at a slight angle, and some lean on a neighbour. The arrangement comes from a fixed seed, so
+  it's the same every time and in every screenshot.
+- **Colours.**
+  - **Floor cushions** take their player's colour, the same as their name plate. An empty seat's cushion is a neutral oatmeal.
+  - **The rest** come from a warm palette that stands out on cream: terracotta, mustard (near the logo's maize), sage, teal, dusty rose,
+    navy, and the logo's green.
+- **How they're made** (`src/table/pillows.js`):
+  - **Shape.** One shape per kind, built in code like a real pillow: two sheets sewn at the edge, puffed in the middle, with pinched
+    corners. The pouf is a short cylinder with a domed top.
+  - **Draw calls.** Each kind is one instanced mesh with a colour per instance, so 4 draw calls in all.
+  - **Fabric.** The cards' linen normal map, at a coarser scale. On High the material adds `sheen`, as the carpet does.
+- **By level:**
+  - **Low:** about 10 pillows, coarser shapes, a plain material, and blob shadows.
+  - **Medium:** all of them, with the weave.
+  - **High:** the same, with sheen.
+
+  Medium and High come to about 12 k triangles (an estimate).
+- **When they're built.** Before the loading screen goes, since they're part of the first view. I expect that to take under 20 ms on the
+  slow-phone profile. If it measures over 30 ms, they move to idle time after the menu shows, as the room did.
+- **Framing.** The camera's fit doesn't change: the play area must fit, and pillows may be cropped at the screen's edges, the far ones
+  at the top.
+- **Shadows.** On Medium and High they cast shadows on the carpet. They never move, so they only cost something when moving cards make
+  the shadow map redraw.
+
 ### Card design and readable cards (Part 2)
 
-- **The back** (Decision 5): `drawBack()` without the two lines, and `drawLogo()` centred at about 60% of the width. The soft glow behind
+- **The back** (Decision 6): `drawBack()` without the two lines, and `drawLogo()` centred at about 60% of the width. The soft glow behind
   the logo moves with it.
-- **Jumbo indices** in `drawFace()`, as in Decision 4. The four-colour deck still applies.
+- **Jumbo indices** in `drawFace()`, as in Decision 5. The four-colour deck still applies.
 - **The faint edge** inside every face, drawn in `drawFace()`.
 - **A scale for each card.** `DeckView` poses gain a `scale` (it's always 1 today), used when the instance matrix is composed. Board and
   shown cards use 1.25. The board's spacing goes from 7.4 to about 8.8 cm, so five cards span about 42 cm. The bend in the shader
   scales with the card.
 - **A steeper camera.** `fitCamera()`'s pitch goes from 42° to about 50° in landscape, and from 62° to about 66° in portrait. Both are
-  starting values, to be tuned by measurement. The far rail leaves the fit points, since the rail is gone.
+  starting values, to be tuned by measurement. This is your seat's fixed view, so it doesn't change with the mouse or the zoom. The far
+  rail leaves the fit points, since the rail is gone.
 - **The flat board on small screens** now turns on when the board's index would be under 10 px tall, not when a card is under 36 px
   wide. It's the same idea, measured on what you actually read.
 - **Targets at your seat's view**, checked by a new step in `npm run viewports`, which projects a board card and reports its index
@@ -219,9 +273,8 @@ A new `src/render/view-control.js` works out the camera's pose from your seat's 
 about 4, and a focus point on the carpet:
 
 - distance = home distance / `z`;
-- the pitch moves towards 68° as `z` rises (Decision 6);
-- the focus point is clamped inside the play area (the old felt outline), and snaps back to home below `z` = 1.03;
-- the parallax is off whenever `z` > 1.
+- the pitch stays at the home pose's, so zooming moves the camera straight in and never tilts it (Decision 4);
+- the focus point is clamped inside the play area (the old felt outline), and snaps back to home below `z` = 1.03.
 
 **Input on the canvas** (pointer events; the canvas already has `touch-action: none`):
 
@@ -243,8 +296,8 @@ about 4, and a focus point on the carpet:
   seat. The chip of whoever is acting pulses.
 - **When the camera moves by itself:**
   - **The start of a hand** returns it home, so you see the shuffle and the deal.
-  - **At a showdown** it glides to frame the board and every shown hand, and stays there while the result card waits (Part 3). This
-    replaces the old dolly, which ran on Medium and High only: a camera move costs nothing, so it now runs at every level. With
+  - **At a showdown** it glides, at your seat's angle, to frame the board and every shown hand, and stays there while the result card
+    waits (Part 3). This replaces the old dolly, which ran on Medium and High only: a camera move costs nothing, so it now runs at every level. With
     reduced motion it cuts instead of gliding.
   - **When the screen turns** it keeps the zoom and focus, clamped to the new shape.
 - **Shadows.** Camera moves stop marking the shadow map dirty. Only moving cards and chips do.
@@ -371,10 +424,10 @@ show ends, the deck glides down to the deck spot.
 
 ### Size and frames
 
-- **Size.** The shows, effects, zoom, carpet and blobs should add about 12-16 KB gzip before play (an estimate). The table's code
-  leaves the main bundle; the room and robots were lazy, so they didn't count. That makes about 215 KB against the 260 KB budget.
+- **Size.** The shows, effects, zoom, carpet, pillows and blobs should add about 15-19 KB gzip before play (an estimate). The table's
+  code leaves the main bundle; the room and robots were lazy, so they didn't count. That makes about 218 KB against the 260 KB budget.
 - **Frames.** Each frame of a show updates 52 matrices, 52 blobs on Low and up to 52 trails on the CPU, plus at most 3 draw calls. The
-  room and table took about 150, so the shows should cost far less than the room did.
+  room and table took about 150, so the shows should cost far less than the room did. The pillows are 4 draw calls that never move.
 - **Targets** for `npm run perf` during every show:
   - 60 fps at every level on this PC;
   - Low at 30 fps or more with the CPU slowed 6×;
@@ -384,15 +437,25 @@ show ends, the deck glides down to the deck spot.
 
 Each part leaves the game playable.
 
-### Part 1: The name and the carpet
+### Part 1: The name, the carpet and the pillows
 
-The rename to Home Poker and `home-poker`. The room, robots, chairs and table are removed. Then the carpet and its levels, the light, the
-blob shadows on Low, light plates and a dark version tag, the menu over the carpet, the trimmed quality flags, and `idleReady` for the
-scripts. Perf and Auto's guess are measured again.
+- **The rename** to Home Poker and `home-poker`.
+- **Removed:** the room, the robots, the chairs, the table and the parallax.
+- **Added:**
+  - the carpet and its levels, and the light;
+  - the pillows, coloured by seat;
+  - blob shadows on Low;
+  - light plates and a dark version tag;
+  - the menu over the carpet.
+- **Tidied:** the trimmed quality flags, and `idleReady` for the scripts.
+- **Measured again:** perf and Auto's guess.
 
 **Done when**:
 
-- The menu and a hand show only the carpet, the cards, the chips and the button, and nothing logs an error.
+- The menu and a hand show only the carpet, the pillows, the cards, the chips and the button, and nothing logs an error.
+- The floor cushions match their players' colours, and an empty seat's cushion is oatmeal.
+- Nothing moves with the mouse. A new step in `npm run viewports` sweeps the mouse over the canvas and checks that the camera and every
+  card stay where they were.
 - No "Living Room" or `living-room-poker` is left outside `ai/`.
 - `npm run build` writes `dist/home-poker.html`, and `check-dist` passes.
 - `npm run perf` and `npm run viewports` pass, with the new numbers recorded.
@@ -466,9 +529,11 @@ river, squeeze and showdown moves.
 4. **Taps that mean two things**: skipping the shuffle, looking closer, and going back. The 6 px threshold and a clear order of
    precedence handle it (a shuffle running, then zoomed, then a region under the tap). The zoom tests cover each case.
 5. **The jumbo indices and the logo-only back change how the cards look.** The before-and-after screenshots go in `next_1.md`.
-6. **Losing the robots loses character** (Decision 1). The plates keep each robot's colour, and the robots can come back on the carpet's
-   edge if you want them.
-7. **The rename and the protocol change** split rooms between old and new deploys. The new id and the bumped `OP_VERSION` keep them
+6. **Losing the robots loses character** (Decision 1). The plates and floor cushions keep each robot's colour, and the robots can come
+   back sitting on their cushions if you want them.
+7. **Pillows made in code can look like programmer art**, as the room risked. Soft shapes, the weave and sheen, a warm palette and
+   casual placement carry most of it. The screenshots go in `next_1.md` for your feedback.
+8. **The rename and the protocol change** split rooms between old and new deploys. The new id and the bumped `OP_VERSION` keep them
    apart cleanly instead of mixing them.
 
 ## Files
@@ -484,15 +549,16 @@ public/_headers                cache rule for /home-poker.html
 src/ui/dom.js                  SINGLE_FILE = 'home-poker.html'
 tools/check-dist.mjs           dist/home-poker.html
 src/net/boot.js                game id home-poker
-src/app.js                     Home Poker header; no room or figures; menu over the carpet; magnifier button; idleReady; result-card wiring
-src/quality.js                 drop room/figures/eyes/fire; keep parallax; add sheen/trails/ripple/sparks
-src/render/stage.js            no room view; poses come from view-control; parallax off when zoomed; camera moves don't redraw shadows
+src/app.js                     Home Poker header; no room, figures or parallax; menu over the carpet; pillows; magnifier button; idleReady; result-card wiring
+src/quality.js                 drop room/figures/eyes/fire/parallax; add sheen/pillows/trails/ripple/sparks
+src/render/stage.js            no room view or parallax; poses come from view-control; camera moves don't redraw shadows
 src/render/camera.js           steeper fit, no far-rail point, no roomPose; showdown frame from the shown cards
 src/render/view-control.js     new: zoom, focus, gestures, taps, keys
 src/render/lights.js           soft warm light for a cream carpet; exposure
 src/table/table-mesh.js        deleted (felt, rail, wood, legs)
 src/table/carpet.js            new: the carpet, its pile textures, sheen on High, the ripple
-src/table/blobs.js             new: Low's soft shadows under cards, chip piles and the button
+src/table/pillows.js           new: the ring of pillows; floor cushions coloured by seat
+src/table/blobs.js             new: Low's soft shadows under cards, chip piles, the button and the pillows
 src/table/layout.js            board spacing for 1.25× cards; the stage point; the felt outline kept as the invisible play area
 src/cards/faces.js             logo-only back; jumbo indices; faint edge on faces
 src/cards/deck-view.js         per-card scale; dim; peel centre
@@ -503,29 +569,29 @@ src/cards/trails.js            new: gold trails
 src/cards/sparks.js            new: High's motes
 src/game/view.js               new deal, flop spread, turn/river flip, squeeze, showdown reveal; tucking your cards
 src/game/presenter.js          showdown frame; result lines
-src/game/offline.js            waits on the result card; no figures
+src/game/offline.js            waits on the result card; colours the cushions instead of seating figures
 src/ui/actions.js              showResult()
 src/ui/labels.js               edge chips when zoomed; board threshold by index height
 src/ui/style.css               light plates and tags; result card; edge chips; magnifier; bordered flat cards
 src/audio/sound.js             riffle grains, whoosh, snap, flick
 src/save.js                    afterShowdown setting
 src/poker/explain.js           new: why a hand wins
-src/tutorial/engine.js         explanation after showdowns; no figures
+src/tutorial/engine.js         explanation after showdowns; colours the cushions instead of seating figures
 src/tutorial/lessons.js        opt-outs and wording where a lesson explains its own showdown
 src/tutorial/coach.js          Why? text
 src/net/state.js               ready op; OP_VERSION 2
-src/net/room-game.js           waits for ready or 20 s; no figures
+src/net/room-game.js           waits for ready or 20 s; colours the cushions instead of seating figures
 tests/explain.test.mjs         new
 tests/shuffle.test.mjs         new
 tests/net.test.mjs             ready op
-tools/play/viewports.mjs       index heights; zoom checks
+tools/play/viewports.mjs       index heights; zoom checks; the mouse sweep that must move nothing
 tools/play/run.mjs             presses Next hand
 tools/play/lessons.mjs         gets through Pip's explanations
 tools/play/mp.mjs              presses Next
 tools/play/look.mjs            idleReady; contrast crops
 tools/perf.mjs                 idleReady; perf for each show
 tools/play/reel.mjs            new: recordings of the shows for review
-README.md                      Home Poker; the carpet; zoom and Next hand; dist/home-poker.html
+README.md                      Home Poker; the carpet and pillows; zoom and Next hand; dist/home-poker.html
 THIRD_PARTY_NOTICES.md         Home Poker
 ai/next_1.md                   written at the end of Part 5
 ```
