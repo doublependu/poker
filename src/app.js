@@ -485,6 +485,11 @@ class App {
         zoom: { ...app.stage.viewControl.visible(), tucked: app.view.tuckAmount() > 0.5 },
         // How tall a board card's corner index is on screen (CSS px), and where the camera and the cards are (a sum: nothing about faces)
         indexPx: +(app.view.labels.indexPx ?? 0).toFixed(1),
+        // The close-up layers' width (0 before the first card needs one) and the width the screen asks for
+        closeWidth: app.view.atlas.close?.width ?? 0,
+        closeWanted: app.view.atlas.closeWanted,
+        // How many cards on the table show from a close-up layer (your hand, the board, shown hands)
+        closeShown: app.view.deck.poses.filter((p) => p.close >= 0).length,
         smallBoard: app.view.labels.smallBoard,
         camera: app.stage.camera.position.toArray().map((n) => +n.toFixed(4)),
         poseSum: +app.view.deck.poses.reduce((a, p) => a + p.pos.x + p.pos.y * 3 + p.pos.z * 7, 0).toFixed(5),
@@ -501,6 +506,8 @@ class App {
         app.stage.scene.traverse((o) => {
           for (const m of [o.material].flat()) for (const v of Object.values(m ?? {})) if (v?.isTexture && v.image) textures.push(v);
         });
+        // The cards' arrays are shader uniforms, not material maps
+        for (const t of [app.view.atlas.texture, app.view.atlas.closeTexture]) if (t) textures.push(t);
         const bytes = [...new Set(textures)].reduce((a, t) => {
           const img = t.image;
           const w = img.width ?? img.data?.width ?? 0, h = img.height ?? img.data?.height ?? 0, d = img.depth ?? 1;

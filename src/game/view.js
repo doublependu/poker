@@ -28,7 +28,10 @@ export class TableView {
     const settings = loadSettings();
     const maxAniso = stage.renderer.capabilities.getMaxAnisotropy?.() ?? 4;
     this.atlas = new CardAtlas({
-      size: quality.cardSize, closeUp: quality.closeUp, fourColor: settings.fourColor, anisotropy: Math.min(8, maxAniso), request: () => stage.request(1)
+      size: quality.cardSize, closeMax: quality.closeMax, renderer: stage.renderer, fourColor: settings.fourColor, anisotropy: Math.min(8, maxAniso),
+      request: () => stage.request(1),
+      onClose: (texture) => { this.deck.uniforms.uClose.value = texture; this.deck.uniforms.uHasClose.value = 1; },
+      inUse: () => this.deck.poses.map((p) => p.close).filter((c) => c >= 0)
     });
     this.atlas.ensure([BACK_LAYER]);
     this.deck = new DeckView(stage, this.atlas, quality);
@@ -65,6 +68,12 @@ export class TableView {
     this.handCount = 0;
     this.reset();
     stage.onCamera.add(() => this.placeRig());
+    // The close-ups follow the screen's size, once a resize (or a change of view) has settled
+    this.atlas.sizeClose(this.largestCard());
+    let sizing = 0;
+    const resize = () => { clearTimeout(sizing); sizing = setTimeout(() => this.atlas.sizeClose(this.largestCard()), 250); };
+    stage.onResize.add(resize);
+    stage.onCamera.add(resize);
     for (let s = 0; s < SEATS; s++) {
       this.chips.setPile(`stack:${s}`, { ...xz(SPOTS.stack(s)), amount: 0 });
       this.chips.setPile(`bet:${s}`, { ...xz(SPOTS.bet(s)), amount: 0 });
@@ -194,15 +203,40 @@ export class TableView {
     return t * t * (3 - 2 * t);
   }
 
+  /** How far in front of the camera your held cards are: a card about 27% of the screen's height (17% upright), both inside 30% of its width (48%) */
+  rigDistance() {
+    const t = Math.tan((this.stage.camera.fov * Math.PI) / 360);
+    const aspect = this.stage.aspect;
+    const portrait = aspect < 0.9;
+    const d = CARD_H / ((portrait ? 0.17 : 0.27) * 2 * t);
+    return Math.max(d, (2 * CARD_W + 0.012) / ((portrait ? 0.48 : 0.3) * 2 * t * aspect));
+  }
+
+  /**
+   * The widest a face-up card gets on this screen, in device px: one of yours held up, or a board card at full zoom. A shown hand nearer
+   * the camera than the zoom's focus can be a little larger, hence the margin.
+   */
+  largestCard() {
+    const stage = this.stage;
+    const px = stage.renderer.getPixelRatio();
+    const t = Math.tan((stage.camera.fov * Math.PI) / 360);
+    const held = (CARD_W * stage.height * px) / (2 * this.rigDistance() * t);
+    const vc = stage.viewControl;
+    const c = boardSpot(2);
+    const cam = vc.probe(stage.home, vc.maxZoom(), v3(c.x, FELT_Y, c.z));
+    const half = (CARD_W * READ_SCALE) / 2;
+    const a = v3(c.x - half, FELT_Y, c.z).project(cam).x, b = v3(c.x + half, FELT_Y, c.z).project(cam).x;
+    const zoomed = (Math.abs(a - b) / 2) * stage.width * px;
+    return Math.max(held, zoomed * 1.15);
+  }
+
   /** Your cards held up near the camera, tilted towards you and a little fanned, large at any screen shape */
   rigPose(k) {
     const cam = this.stage.camera;
     const t = Math.tan((cam.fov * Math.PI) / 360);
     const aspect = this.stage.aspect;
     const portrait = aspect < 0.9;
-    const share = portrait ? 0.17 : 0.27;
-    let d = CARD_H / (share * 2 * t);
-    d = Math.max(d, (2 * CARD_W + 0.012) / ((portrait ? 0.48 : 0.3) * 2 * t * aspect));
+    const d = this.rigDistance();
     const tuck = this.tuckAmount();
     // Upright, the action bar spans the bottom: tucked cards stop where they still peek above it
     const ndcY = (portrait ? -0.5 : -0.62) + tuck * (portrait ? -0.15 : -0.4);
@@ -261,7 +295,7 @@ export class TableView {
         if (seat === this.me && mine) {
           this.myCards.push(i);
           const card = mine[round];
-          this.deck.set(i, { layer: card, close: this.atlas.closeUp(round, card) });
+          this.deck.set(i, { layer: card, close: this.atlas.closeUp(card) });
           const land = this.holePose(seat, round);
           flights.push(this.pitch(i, land, { delay })
             .then(() => (this.quality.bend ? this.deck.move(i, { ...land, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: 0.3, group: 'deal' }) : null))
@@ -296,7 +330,7 @@ export class TableView {
       const i = this.order.shift();
       this.board.push(i);
       const slot = start + k;
-      this.deck.set(i, { layer: card, close: this.atlas.closeUp(2 + slot, card) });
+      this.deck.set(i, { layer: card, close: this.atlas.closeUp(card) });
       return { i, slot, s: boardSpot(slot) };
     });
     if (list.length > 1) {
@@ -335,7 +369,7 @@ export class TableView {
     if (!instances) return;
     if (seat === this.me && this.myCards.length) return;
     await Promise.all(instances.map((i, k) => {
-      this.deck.set(i, { layer: cards[k] });
+      this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(cards[k]) });
       // Turned to read from your seat, drawn larger, bending as it turns
       return this.deck.move(i, this.shownPose(seat, k), { duration: 0.32, delay: k * 0.06, lift: 0.03, bendPeak: this.quality.bend ? 0.12 : 0, group: 'deal' });
     }));
@@ -355,7 +389,7 @@ export class TableView {
     this.myCardsMoving = true;
     this.myCards = instances.slice();
     await Promise.all(instances.map((i, k) => {
-      this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(k, cards[k]) });
+      this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(cards[k]) });
       return this.deck.move(i, this.myPose(k), { duration: 0.42, delay: k * 0.08, lift: 0.08, group: 'deal' });
     }));
     this.myCardsMoving = false;
@@ -380,9 +414,9 @@ export class TableView {
         delete this.hole[seat];
       } else if (seat === this.me && mine) {
         this.myCards = inst.slice();
-        inst.forEach((i, k) => this.deck.set(i, { layer: mine[k], close: this.atlas.closeUp(k, mine[k]), ...this.myPose(k) }));
+        inst.forEach((i, k) => this.deck.set(i, { layer: mine[k], close: this.atlas.closeUp(mine[k]), ...this.myPose(k) }));
       } else if (h.shown[seat]) {
-        inst.forEach((i, k) => this.deck.set(i, { layer: h.shown[seat][k], ...this.shownPose(seat, k) }));
+        inst.forEach((i, k) => this.deck.set(i, { layer: h.shown[seat][k], close: this.atlas.closeUp(h.shown[seat][k]), ...this.shownPose(seat, k) }));
       } else {
         inst.forEach((i, k) => this.deck.set(i, this.holePose(seat, k)));
       }
@@ -397,7 +431,7 @@ export class TableView {
       const i = this.order.shift();
       this.board.push(i);
       const s = boardSpot(k);
-      this.deck.set(i, { layer: card, close: this.atlas.closeUp(2 + k, card), pos: v3(s.x, pileY(0), s.z), quat: faceUp(0), scale: READ_SCALE });
+      this.deck.set(i, { layer: card, close: this.atlas.closeUp(card), pos: v3(s.x, pileY(0), s.z), quat: faceUp(0), scale: READ_SCALE });
     });
     this.labels.setBoard(h.board);
     this.stage.shadowsDirty = true;

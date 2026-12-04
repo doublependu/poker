@@ -3,15 +3,16 @@
 // while something moves then correct the first guess, downwards only: going up is offered, never done. Idle frames aren't drawn at all
 // (rendering is on demand), so they don't count.
 
-// cardSize: card face layer width in px (height × 1.4); closeUp: 512 px textures for your cards and the board; bend: the vertex bend;
+// cardSize: card face layer width in px (height × 1.4); closeMax: the widest (px) the close-up layers may be, which are sized from the
+// screen and hold your cards, the board and the shown hands; bend: the vertex bend;
 // physical: clearcoat card backs; normalMap: embossed linen and the carpet's pile; sheen: the fabric term on the carpet and pillows;
 // shadows: shadow-map size, 0 = soft blob quads instead; pillows: 'low' (fewer, coarser) | 'full'; env: PMREM reflections;
 // shuffle: the richest shuffle allowed ('quick' | 'full'); edgeLight: the gold streak on falling edges and the glint on backs;
 // trails: points kept per card for the gold trails (0 = none); ripple: the wave through the carpet's pile; sparks: gold motes
 export const LEVELS = {
-  low: { msaa: true, shadows: 0, cardSize: 128, closeUp: false, bend: false, physical: false, normalMap: false, sheen: false, pillows: 'low', env: false, shuffle: 'full', edgeLight: false, trails: 0, ripple: false, sparks: false },
-  medium: { msaa: true, shadows: 1024, cardSize: 256, closeUp: false, bend: true, physical: false, normalMap: true, sheen: false, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 5, ripple: true, sparks: false },
-  high: { msaa: true, shadows: 2048, cardSize: 256, closeUp: true, bend: true, physical: true, normalMap: true, sheen: true, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 10, ripple: true, sparks: true }
+  low: { msaa: true, shadows: 0, cardSize: 128, closeMax: 384, bend: false, physical: false, normalMap: false, sheen: false, pillows: 'low', env: false, shuffle: 'full', edgeLight: false, trails: 0, ripple: false, sparks: false },
+  medium: { msaa: true, shadows: 1024, cardSize: 256, closeMax: 640, bend: true, physical: false, normalMap: true, sheen: false, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 5, ripple: true, sparks: false },
+  high: { msaa: true, shadows: 2048, cardSize: 256, closeMax: 1024, bend: true, physical: true, normalMap: true, sheen: true, pillows: 'full', env: true, shuffle: 'full', edgeLight: true, trails: 10, ripple: true, sparks: true }
 };
 export const LEVEL_ORDER = ['low', 'medium', 'high'];
 export const CHOICES = ['auto', ...LEVEL_ORDER];
@@ -153,6 +154,8 @@ export function detectQuality(device = readDevice()) {
     ...LEVELS[picked.level],
     // MSAA is nearly free on phone GPUs (tilers) but not on a software renderer
     msaa: LEVELS[picked.level].msaa && !software,
+    // Four reads a pixel for the card faces (material.js) doubled a software renderer's frame times (Low's shuffle 18 → 11 fps): one there
+    sharpReads: software ? 1 : 4,
     ...picked,
     pixelRatio: base * picked.pixelScale,
     basePixelRatio: base,

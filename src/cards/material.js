@@ -2,6 +2,11 @@
 // reads each card's face from the texture array, bends the card in the vertex shader, cuts the corners round, and adds a glow
 // (highlighted cards), a dim (losing hands), a gold light on falling edges and a glint that sweeps across the backs. The bend either bows
 // a card about its middle or, for a squeeze, peels it up from one end.
+//
+// The faces are read sharply: four reads a pixel, each from the mip level twice as detailed as the GPU would pick for one read, and
+// averaged. One read from the level that matches the screen blurs every edge over two or three pixels; four from the finer level keep
+// edges about a pixel wide without the shimmer of simply reading finer. A card larger on screen than its texture gets one plain read, and
+// so does every card on a software renderer, which can't afford four.
 
 import { MeshStandardMaterial, MeshPhysicalMaterial, DataTexture, RepeatWrapping, Vector2, Vector3, LinearMipmapLinearFilter, LinearFilter, NoColorSpace } from 'three';
 import { CARD_W, CARD_H } from '../table/layout.js';
@@ -59,7 +64,7 @@ export function createCardMaterial({ quality, atlas }) {
   const material = quality.physical
     ? new MeshPhysicalMaterial({ ...params, clearcoat: 0.32, clearcoatRoughness: 0.22, roughness: 0.5 })
     : new MeshStandardMaterial(params);
-  material.defines = { ...(material.defines ?? {}), CARD: '' };
+  material.defines = { ...(material.defines ?? {}), CARD: '', CARD_READS: quality.sharpReads ?? 4 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -115,17 +120,33 @@ export function createCardMaterial({ quality, atlas }) {
         varying float vSide;
         varying float vLayer;
         varying vec4 vFx;
-        varying vec2 vLocal;`)
+        varying vec2 vLocal;
+        // gx, gy: how far the face's uv moves across one pixel, sideways and down the screen
+        vec4 faceTex(highp sampler2DArray s, vec3 p, vec2 gx, vec2 gy) {
+          #if CARD_READS == 1
+            return textureGrad(s, p, gx, gy);
+          #endif
+          vec2 size = vec2(textureSize(s, 0).xy);
+          if (max(length(gx * size), length(gy * size)) <= 1.0) return textureGrad(s, p, gx, gy);
+          // A rotated grid of four points inside the pixel, each read with half the pixel's footprint
+          vec2 hx = gx * 0.5, hy = gy * 0.5;
+          return 0.25 * (textureGrad(s, vec3(p.xy + gx * 0.125 + gy * 0.375, p.z), hx, hy)
+            + textureGrad(s, vec3(p.xy + gx * 0.375 - gy * 0.125, p.z), hx, hy)
+            + textureGrad(s, vec3(p.xy - gx * 0.125 - gy * 0.375, p.z), hx, hy)
+            + textureGrad(s, vec3(p.xy - gx * 0.375 + gy * 0.125, p.z), hx, hy));
+        }`)
       .replace('#include <map_fragment>', `
+        // Taken before any branch or discard: derivatives need every pixel of the 2 × 2 block
+        vec2 gx = dFdx(vCardUv), gy = dFdy(vCardUv);
         vec2 q = abs(vLocal) - (uCard.xy - uCard.z);
         float cornerDist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uCard.z;
         if (abs(vSide) > 0.5 && cornerDist > 0.0) discard;
         vec4 cardTex;
         if (vSide > 0.5) {
-          if (uHasClose > 0.5 && vFx.z >= 0.0) cardTex = texture(uClose, vec3(vCardUv, vFx.z));
-          else cardTex = texture(uFaces, vec3(vCardUv, vLayer));
+          if (uHasClose > 0.5 && vFx.z >= 0.0) cardTex = faceTex(uClose, vec3(vCardUv, vFx.z), gx, gy);
+          else cardTex = faceTex(uFaces, vec3(vCardUv, vLayer), gx, gy);
         } else if (vSide < -0.5) {
-          cardTex = texture(uFaces, vec3(vCardUv, uBackLayer));
+          cardTex = faceTex(uFaces, vec3(vCardUv, uBackLayer), gx, gy);
         } else {
           cardTex = vec4(0.86, 0.84, 0.78, 1.0);
         }
@@ -155,6 +176,6 @@ export function createCardMaterial({ quality, atlas }) {
           totalEmissiveRadiance += vec3(1.0, 0.95, 0.8) * band * uGlint.y * 0.55;
         }`);
   };
-  material.customProgramCacheKey = () => `card-${quality.physical}-${quality.normalMap}`;
+  material.customProgramCacheKey = () => `card-${quality.physical}-${quality.normalMap}-${quality.sharpReads ?? 4}`;
   return { material, uniforms };
 }
