@@ -6,8 +6,10 @@ import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { CARD_W, CARD_H, CARD_T } from '../table/layout.js';
 
 export const CORNER = 0.003;
+/** The faces' grid where the cards bend: squares across, and along */
+export const GRID = { nx: 6, nz: 9 };
 
-export function cardGeometry({ nx = 6, nz = 9 } = {}) {
+export function cardGeometry({ nx = GRID.nx, nz = GRID.nz } = {}) {
   const pos = [], nor = [], uv = [], side = [], index = [];
   const hw = CARD_W / 2, hh = CARD_H / 2, ht = CARD_T / 2;
   // Faces

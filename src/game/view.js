@@ -297,8 +297,9 @@ export class TableView {
           const card = mine[round];
           this.deck.set(i, { layer: card, close: this.atlas.closeUp(card) });
           const land = this.holePose(seat, round);
+          // The peek lifts the near end off the carpet: face down, that's a negative bend (a positive one bent it into the carpet)
           flights.push(this.pitch(i, land, { delay })
-            .then(() => (this.quality.bend ? this.deck.move(i, { ...land, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: 0.3, group: 'deal' }) : null))
+            .then(() => (this.quality.bend ? this.deck.move(i, { ...land, axis: 0, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: -0.3, group: 'deal' }) : null))
             .then(() => this.deck.move(i, { ...this.myPose(round), peel: 0 }, { duration: 0.38, lift: 0.05, group: 'deal' })));
         } else {
           flights.push(this.pitch(i, this.holePose(seat, round), { delay }));
@@ -345,12 +346,14 @@ export class TableView {
       const [{ i, s }] = list;
       const spot = { pos: v3(s.x, pileY(0), s.z), quat: faceDown(0), scale: READ_SCALE };
       await this.deck.move(i, spot, { duration: 0.3, delay: 0.08, lift: 0.012, easing: ease.out, group: 'deal' });
+      // The squeeze lifts the near end off the carpet (face down, a negative bend), and the flip unbends it from the same peel
       if (squeeze && bend) {
-        await this.deck.move(i, { ...spot, peel: 0.6, bend: 0.32 }, { duration: 0.35, lift: 0, group: 'deal' });
+        await this.deck.move(i, { ...spot, axis: 0, peel: 0.6, bend: -0.32 }, { duration: 0.35, lift: 0, group: 'deal' });
         await wait(0.4, { group: 'deal' });
       }
       this.sound?.('flip');
-      await this.deck.move(i, { pos: spot.pos, quat: faceUp(0), peel: 0 }, { duration: 0.26, lift: 0.025, bendPeak: bend ? 0.12 : 0, group: 'deal' });
+      await this.deck.move(i, { pos: spot.pos, quat: faceUp(0) }, { duration: 0.26, lift: 0.025, bendPeak: bend ? 0.12 : 0, group: 'deal' });
+      this.deck.set(i, { peel: 0 });
       // A light across the face
       await tween(0.3, (k) => this.deck.set(i, { glow: Math.sin(Math.PI * k) * 0.55 }), { group: 'deal' });
     }

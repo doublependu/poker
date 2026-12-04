@@ -6,11 +6,11 @@
 import {
   InstancedMesh, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, Euler, DynamicDrawUsage
 } from 'three';
-import { cardGeometry } from './geometry.js';
+import { cardGeometry, GRID } from './geometry.js';
 import { createCardMaterial } from './material.js';
 import { BACK_LAYER } from './atlas.js';
 import { tween, ease } from '../render/anim.js';
-import { FELT_Y, CARD_T } from '../table/layout.js';
+import { FELT_Y, CARD_T, CARD_W, CARD_H } from '../table/layout.js';
 
 const m4 = new Matrix4();
 const SCALE = new Vector3(1, 1, 1);
@@ -25,11 +25,44 @@ export const faceDown = (yaw = 0) => faceUp(yaw).multiply(FLIP);
 /** Height of the n-th card in a pile on the felt */
 export const pileY = (n) => FELT_Y + CARD_T * (n + 0.5) + 0.0002;
 
+/**
+ * The bend's height at c (-1 to 1 along the bent axis), in half-lengths towards the face: material.js's bendShape, kept the same. A bow
+ * about the middle, or with `peel` a lift of the end at sign(peel). A card lying face down has its face on the carpet, so lifting its end
+ * off the carpet takes a negative bend.
+ */
+export function bendHeight(c, k, peel) {
+  if (Math.abs(peel) < 0.001) return k * (1 - c * c);
+  const sgn = Math.sign(peel), span = 2 * Math.abs(peel);
+  const s = Math.max(0, (c - sgn * (1 - span)) * sgn) / span;
+  return k * s * s;
+}
+
+// The bent axis's grid lines, along the card and across it: the mesh is flat between them, so its lowest point is on one
+const LINES = [GRID.nz, GRID.nx].map((n) => Array.from({ length: n + 1 }, (_, j) => -1 + (2 * j) / n));
+/** How far below its centre a card's lowest point is (m), bent as the vertex shader bends it */
+export function cardDrop(quat, scale = 1, bend = 0, axis = 0, peel = 0) {
+  const { x, y, z, w } = quat;
+  // The rotation's row that gives world height
+  const rx = 2 * (x * y + w * z), ry = 1 - 2 * (x * x + z * z), rz = 2 * (y * z - w * x);
+  const half = axis < 0.5 ? CARD_H / 2 : CARD_W / 2, side = axis < 0.5 ? CARD_W / 2 : CARD_H / 2;
+  let low = 0;
+  for (const c of LINES[axis < 0.5 ? 0 : 1]) {
+    const h = bend ? bendHeight(c, bend, peel) * half : 0;
+    for (const a of [-1, 1]) {
+      const lx = axis < 0.5 ? a * side : c * half, lz = axis < 0.5 ? c * half : a * side;
+      low = Math.min(low, rx * lx + ry * h + rz * lz);
+    }
+  }
+  return -low * scale;
+}
+
 export class DeckView {
   constructor(stage, atlas, quality, count = 52) {
     this.stage = stage;
     this.atlas = atlas;
     this.count = count;
+    // Without it the shader leaves cards flat, whatever their bend
+    this.bendOn = !!quality.bend;
     const geometry = cardGeometry(quality.bend ? {} : { nx: 1, nz: 1 });
     this.layers = new InstancedBufferAttribute(new Float32Array(count).fill(BACK_LAYER), 1);
     // iBend: amount, axis (0 along the card, 1 across), peel (0 bows about the middle; ±0-1 lifts one end, from a pivot that far in)
@@ -97,17 +130,29 @@ export class DeckView {
     this.fx.needsUpdate = true;
   }
 
+  /** How far below its centre a pose's lowest point is, as drawn at this level */
+  drop(quat, scale, bend, axis, peel) {
+    return cardDrop(quat, scale, this.bendOn ? bend : 0, axis, peel);
+  }
+
   /**
    * Moves card i to `to` ({ pos, quat, bend? }) along an arc `lift` metres high. `bendPeak` bends it mid-flight (a card snapped off the
    * deck). Resolves on arrival.
+   *
+   * No part of the card goes lower than the line between its lowest points where it starts and where it ends, so a card turning over
+   * on the carpet rolls on its edge as a real one does, rather than sinking a strip of itself into the carpet. The cards of a packet
+   * turning as one are raised alike, so they stay apart.
    */
   move(i, to, { duration = 0.35, delay = 0, lift = 0.04, bendPeak = 0, easing = ease.inOut, group = 'cards', edgeGlow = 0, spin = 0 } = {}) {
     const p = this.poses[i];
     const fromPos = p.pos.clone(), fromQuat = p.quat.clone(), fromBend = p.bend, fromScale = p.scale;
     const toPos = to.pos.clone(), toQuat = to.quat ? to.quat.clone() : fromQuat.clone();
     const toBend = to.bend ?? 0;
+    const toScale = to.scale ?? fromScale;
+    const lowFrom = fromPos.y - this.drop(fromQuat, fromScale, fromBend, p.axis, p.peel);
     if (to.axis !== undefined) p.axis = to.axis;
     if (to.peel !== undefined) p.peel = to.peel;
+    const lowTo = toPos.y - this.drop(toQuat, toScale, toBend, p.axis, p.peel);
     const pos = new Vector3(), quat = new Quaternion(), turn = new Quaternion();
     return tween(duration, (k, t) => {
       pos.lerpVectors(fromPos, toPos, k);
@@ -116,8 +161,10 @@ export class DeckView {
       // Spin: turns about the vertical on the way, unwinding to nothing on arrival
       if (spin) quat.premultiply(turn.setFromAxisAngle(UP, spin * Math.PI * 2 * (1 - k)));
       const bend = fromBend + (toBend - fromBend) * k + Math.sin(Math.PI * t) * bendPeak;
-      const scale = to.scale !== undefined ? fromScale + (to.scale - fromScale) * k : undefined;
-      this.set(i, { pos, quat, bend, scale, edge: edgeGlow ? Math.sin(Math.PI * t) * edgeGlow : p.edge });
+      const scale = fromScale + (toScale - fromScale) * k;
+      const under = lowFrom + (lowTo - lowFrom) * k - (pos.y - this.drop(quat, scale, bend, p.axis, p.peel));
+      if (under > 0) pos.y += under;
+      this.set(i, { pos, quat, bend, scale: to.scale !== undefined ? scale : undefined, edge: edgeGlow ? Math.sin(Math.PI * t) * edgeGlow : p.edge });
     }, { delay, easing, group });
   }
 
