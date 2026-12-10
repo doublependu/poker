@@ -8,6 +8,7 @@
 //   bot { seat, robot }            a robot in an empty seat (up to the room's number)
 //   go / stop                      deal hands, or stop after this one
 //   screen                         this page is the table: it deals and takes no seat
+//   dealer / dealer { off: true }  a seated player's page (or the table screen) asks to deal from now on, or stops asking
 //   start { no, commits }          the sender deals hand `no`: 52 commitments, one per deck place
 //   act { no, seat, move, to }     a seat's owner, or the hand's dealer for a robot
 //   timeout { no, seat }           anyone, once the seat's clock has run out by the server's time
@@ -20,21 +21,26 @@
 //
 // After a showdown the next hand waits until every player who is here has pressed Next hand, or READY_MS from the hand's end; a hand won
 // by folds waits BETWEEN_MS (nextHandAt).
+//
+// A turn's clock starts at its op's server time, except that the first turn of a hand starts START_GRACE later and the first turn of a
+// street STREET_GRACE later: every page is drawing the shuffle and the deal, or the street's cards, until then.
 
 import { createTable, apply as reduce, cloneState } from '../poker/table.js';
 import { dealOrder } from '../poker/dealer.js';
 import { opens } from './commit.js';
 import { ROBOTS } from '../bots/personalities.js';
 
-export const OP_VERSION = '2';
+export const OP_VERSION = '3';
 export const VOID_MS = 30000;
 export const BETWEEN_MS = 4500;
 export const READY_MS = 20000;
+export const START_GRACE = 6000;
+export const STREET_GRACE = 2000;
 export const DEFAULTS = { sb: 5, bb: 10, buyIn: 1000, seconds: 30, robots: 2, rebuy: true };
 
 export function createNet(settings = {}) {
   const s = { ...DEFAULTS, ...sanitize(settings) };
-  return { v: 1, settings: s, table: createTable({ sb: s.sb, bb: s.bb, size: 6 }), owners: {}, bots: {}, running: false, screen: null, hand: null, turnTs: 0, lastTs: 0, seq: 0 };
+  return { v: 1, settings: s, table: createTable({ sb: s.sb, bb: s.bb, size: 6 }), owners: {}, bots: {}, running: false, screen: null, dealer: null, hand: null, turnTs: 0, lastTs: 0, seq: 0 };
 }
 
 export function sanitize(x = {}) {
@@ -128,6 +134,7 @@ export function netApply(prev, op, entry) {
       if (!mine(op.seat)) return fail('not yours');
       error = run({ type: 'leave', seat: op.seat });
       if (!error && !net.table.seats[op.seat]) delete net.owners[op.seat];
+      if (!error && net.dealer === pid) net.dealer = null;
       break;
     case 'bot': {
       const seat = op.seat;
@@ -150,6 +157,16 @@ export function netApply(prev, op, entry) {
     case 'screen':
       if (seatOf(net, pid) >= 0) return fail('leave your seat first');
       net.screen = pid;
+      break;
+    case 'dealer':
+      if (op.off) {
+        if (net.dealer !== pid) return fail('not dealing');
+        net.dealer = null;
+      } else {
+        if (seatOf(net, pid) < 0 && net.screen !== pid) return fail('only players and the table deal');
+        if (net.dealer === pid) return fail('already dealing');
+        net.dealer = pid;
+      }
       break;
     case 'start': {
       if (!net.running || live(net)) return fail('not now');
@@ -225,7 +242,7 @@ export function netApply(prev, op, entry) {
   for (const seat of Object.keys(net.owners)) if (!net.table.seats[seat]) delete net.owners[seat];
   for (const seat of Object.keys(net.bots)) if (!net.table.seats[seat]) delete net.bots[seat];
   if (net.table.hand?.phase === 'done' && net.hand && !net.hand.done) net.hand = { ...net.hand, done: true, endTs: ts, showdown: !!net.table.hand.result && !net.table.hand.result.byFolds && !net.table.hand.voided };
-  net.turnTs = ts;
+  net.turnTs = ts + (op.t === 'start' ? START_GRACE : op.t === 'board' ? STREET_GRACE : 0);
   net.lastTs = ts;
   net.seq++;
   return { net, events, error: null };

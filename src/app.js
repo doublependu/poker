@@ -311,10 +311,14 @@ class App {
     this.game?.pause?.();
     this.view.skipShuffle();
     const leaveText = this.game?.mode === 'sng' ? 'Leave (forfeit)' : this.game?.mode === 'lesson' || this.game?.practice ? 'Leave the lesson' : 'Leave table';
+    // A room's own items: Deal from my page
+    const extra = (this.game?.pauseItems?.() ?? []).map(([label, fn, note]) => h('button', { class: 'big', 'data-go': 'deal-here', onclick: () => { fn(); this.resume(); } },
+      h('span', {}, h('b', {}, label), note ? h('small', {}, note) : null)));
     this.show('paused', h('div', { class: 'box' },
       this.header('Paused', online ? 'The table keeps playing while you’re here: your clock still runs.' : 'The robots will wait.'),
       h('div', { class: 'stack-list' },
         h('button', { class: 'big primary', 'data-go': 'resume', onclick: () => this.resume() }, h('b', {}, 'Resume'), h('span', { class: 'right' }, 'Esc')),
+        ...extra,
         h('button', { class: 'big', onclick: () => this.settings(() => this.pauseAgain()) }, h('b', {}, 'Settings')),
         h('button', { class: 'big', onclick: () => this.howToPlay(() => this.pauseAgain()) }, h('b', {}, 'How to play')),
         h('button', { class: 'big', onclick: () => this.historyScreen(() => this.pauseAgain()) }, h('b', {}, 'Last hands')),
@@ -494,8 +498,17 @@ class App {
         camera: app.stage.camera.position.toArray().map((n) => +n.toFixed(4)),
         poseSum: +app.view.deck.poses.reduce((a, p) => a + p.pos.x + p.pos.y * 3 + p.pos.z * 7, 0).toFixed(5),
         actionBar: app.actions.el.hidden ? null : app.actions.mode,
+        // What the table shows (view.js drawn(): the board, card counts, your own cards, shown hands, chip piles), and the status line
+        drawn: app.view.drawn(),
+        statusLine: app.actions.statusEl.hidden ? null : app.actions.statusEl.textContent,
         game: app.game?.visible?.() ?? null,
-        lesson: app.lesson?.visible?.() ?? null,
+        // In a lesson (a lesson table, or a practice game): Pip's words, his box and the cards he must not cover, his history and page
+        lesson: app.coach?.always ? {
+          lesson: app.game?.lessonId ?? null,
+          coach: app.coach.el.hidden ? null : app.coach.el.textContent.slice(0, 400),
+          ...app.coach.boxes(),
+          history: app.coach.history.length, page: app.coach.index
+        } : null,
         net: app.net?.visible?.() ?? null,
         bankroll: loadSave().bankroll
       }),

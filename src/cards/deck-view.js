@@ -6,10 +6,13 @@
 import {
   InstancedMesh, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, Euler, DynamicDrawUsage
 } from 'three';
-import { cardGeometry, GRID } from './geometry.js';
+import { cardGeometry, GRID, bendHeight } from './geometry.js';
+
+export { bendHeight };
 import { createCardMaterial } from './material.js';
 import { BACK_LAYER } from './atlas.js';
 import { tween, ease } from '../render/anim.js';
+import { footprintsOverlap } from './choreo.js';
 import { FELT_Y, CARD_T, CARD_W, CARD_H } from '../table/layout.js';
 
 const m4 = new Matrix4();
@@ -17,6 +20,7 @@ const SCALE = new Vector3(1, 1, 1);
 const ZERO = new Vector3(0, 0, 0);
 const FLIP = new Quaternion().setFromEuler(new Euler(0, 0, Math.PI));
 const UP = new Vector3(0, 1, 0);
+const LEN = new Vector3();
 
 /** A card lying flat, face up, turned `yaw` about the vertical */
 export const faceUp = (yaw = 0) => new Quaternion().setFromEuler(new Euler(0, yaw, 0));
@@ -24,18 +28,6 @@ export const faceUp = (yaw = 0) => new Quaternion().setFromEuler(new Euler(0, ya
 export const faceDown = (yaw = 0) => faceUp(yaw).multiply(FLIP);
 /** Height of the n-th card in a pile on the felt */
 export const pileY = (n) => FELT_Y + CARD_T * (n + 0.5) + 0.0002;
-
-/**
- * The bend's height at c (-1 to 1 along the bent axis), in half-lengths towards the face: material.js's bendShape, kept the same. A bow
- * about the middle, or with `peel` a lift of the end at sign(peel). A card lying face down has its face on the carpet, so lifting its end
- * off the carpet takes a negative bend.
- */
-export function bendHeight(c, k, peel) {
-  if (Math.abs(peel) < 0.001) return k * (1 - c * c);
-  const sgn = Math.sign(peel), span = 2 * Math.abs(peel);
-  const s = Math.max(0, (c - sgn * (1 - span)) * sgn) / span;
-  return k * s * s;
-}
 
 // The bent axis's grid lines, along the card and across it: the mesh is flat between them, so its lowest point is on one
 const LINES = [GRID.nz, GRID.nx].map((n) => Array.from({ length: n + 1 }, (_, j) => -1 + (2 * j) / n));
@@ -140,10 +132,12 @@ export class DeckView {
    * deck). Resolves on arrival.
    *
    * No part of the card goes lower than the line between its lowest points where it starts and where it ends, so a card turning over
-   * on the carpet rolls on its edge as a real one does, rather than sinking a strip of itself into the carpet. The cards of a packet
-   * turning as one are raised alike, so they stay apart.
+   * on the carpet rolls on its edge as a real one does, rather than sinking a strip of itself into the carpet. `leave`: it comes off the
+   * top of a pile (the deck), so while it's over where it started it goes no lower than it started (a card pitched from the deck would
+   * otherwise dip into it on its way down to the carpet), and it comes down to its path over the next 2 cm. `spin`: whole turns about
+   * the vertical on the way (rounded, so it starts and ends as it would without).
    */
-  move(i, to, { duration = 0.35, delay = 0, lift = 0.04, bendPeak = 0, easing = ease.inOut, group = 'cards', edgeGlow = 0, spin = 0 } = {}) {
+  move(i, to, { duration = 0.35, delay = 0, lift = 0.04, bendPeak = 0, easing = ease.inOut, group = 'cards', edgeGlow = 0, spin = 0, leave = false } = {}) {
     const p = this.poses[i];
     const fromPos = p.pos.clone(), fromQuat = p.quat.clone(), fromBend = p.bend, fromScale = p.scale;
     const toPos = to.pos.clone(), toQuat = to.quat ? to.quat.clone() : fromQuat.clone();
@@ -153,16 +147,27 @@ export class DeckView {
     if (to.axis !== undefined) p.axis = to.axis;
     if (to.peel !== undefined) p.peel = to.peel;
     const lowTo = toPos.y - this.drop(toQuat, toScale, toBend, p.axis, p.peel);
+    const turns = Math.round(spin);
+    const yawOf = (q) => { const z = LEN.set(0, 0, 1).applyQuaternion(q); return Math.atan2(z.x, z.z); };
+    const fromYaw = yawOf(fromQuat);
+    let freed = null;
     const pos = new Vector3(), quat = new Quaternion(), turn = new Quaternion();
     return tween(duration, (k, t) => {
       pos.lerpVectors(fromPos, toPos, k);
       pos.y += Math.sin(Math.PI * t) * lift;
       quat.slerpQuaternions(fromQuat, toQuat, k);
       // Spin: turns about the vertical on the way, unwinding to nothing on arrival
-      if (spin) quat.premultiply(turn.setFromAxisAngle(UP, spin * Math.PI * 2 * (1 - k)));
+      if (turns) quat.premultiply(turn.setFromAxisAngle(UP, turns * Math.PI * 2 * (1 - k)));
       const bend = fromBend + (toBend - fromBend) * k + Math.sin(Math.PI * t) * bendPeak;
       const scale = fromScale + (toScale - fromScale) * k;
-      const under = lowFrom + (lowTo - lowFrom) * k - (pos.y - this.drop(quat, scale, bend, p.axis, p.peel));
+      const low = pos.y - this.drop(quat, scale, bend, p.axis, p.peel);
+      let under = lowFrom + (lowTo - lowFrom) * k - low;
+      if (leave && t < 1) {
+        const d = Math.hypot(pos.x - fromPos.x, pos.z - fromPos.z);
+        if (freed === null && !footprintsOverlap(pos.x, pos.z, yawOf(quat), scale, fromPos.x, fromPos.z, fromYaw, fromScale, 0.002)) freed = d;
+        const hold = freed === null ? 1 : 1 - Math.min(1, (d - freed) / 0.02);
+        under = Math.max(under, (lowFrom - low) * hold * hold * (3 - 2 * hold));
+      }
       if (under > 0) pos.y += under;
       this.set(i, { pos, quat, bend, scale: to.scale !== undefined ? scale : undefined, edge: edgeGlow ? Math.sin(Math.PI * t) * edgeGlow : p.edge });
     }, { delay, easing, group });

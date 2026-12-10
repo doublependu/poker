@@ -28,6 +28,9 @@ export class LessonTable {
     this.waiters = [];
     this.robots = {};
     this.presenter = new Presenter({ view: this.view, sound: (n) => app.sound.play(n), me: 0, rng: this.rng });
+    // Pip's Previous lays a still scene out again, at once
+    this.coach.startLesson();
+    this.coach.layScene = (scene) => { if (!this.stopped) this.view.layStill(scene); };
   }
 
   check() {
@@ -80,6 +83,7 @@ export class LessonTable {
     }
     this.app.view.pillows.colour(Object.fromEntries(Object.entries(this.robots).map(([seat, r]) => [seat, r.look.body])));
     this.view.tidy();
+    this.coach.setScene(null);
     this.view.syncChips(this.state);
     this.presenter.refresh(this.state);
   }
@@ -131,6 +135,7 @@ export class LessonTable {
     place.push(null, b[0] ?? null, b[1] ?? null, b[2] ?? null, null, b[3] ?? null, null, b[4] ?? null);
     const deck = stackedDeck(place, this.rng);
     this.dealer.newHand(order, deck);
+    this.coach.setScene(null);
     this.app.actions.clearPre();
     await this.present({ type: 'start' });
   }
@@ -249,7 +254,7 @@ export class LessonTable {
     this.view.tidy();
     this.view.order = this.view.order.slice();
     const list = parseCards(cards);
-    // dealBoard burns one first; the picture has no burn, so take it back after
+    this.coach.setScene({ board: list });
     await this.view.dealBoard(list);
     this.check();
   }
@@ -258,6 +263,7 @@ export class LessonTable {
   async faceOff({ a, b, board, seats = [2, 4] }) {
     await this.gate();
     this.view.tidy();
+    this.coach.setScene({ board: parseCards(board), seats: { [seats[0]]: parseCards(a), [seats[1]]: parseCards(b) } });
     await this.view.deal(seats, null);
     await Promise.all([this.view.reveal(seats[0], parseCards(a)), this.view.reveal(seats[1], parseCards(b))]);
     await this.view.dealBoard(parseCards(board));
@@ -270,7 +276,9 @@ export class LessonTable {
       mode: 'lesson', lesson: this.lessonId,
       hand: h ? { phase: h.phase, street: h.street, toAct: h.toAct, board: h.board.slice(), mine: this.myHole(), pot: potTotal(this.state) } : null,
       legal: h && h.toAct === this.me ? legalMoves(this.state, this.me) : null,
-      coach: this.coach.el.hidden ? null : this.coach.el.textContent.slice(0, 400)
+      coach: this.coach.el.hidden ? null : this.coach.el.textContent.slice(0, 400),
+      ...this.coach.boxes(),
+      history: this.coach.history.length, page: this.coach.index
     };
   }
 }

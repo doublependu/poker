@@ -5,7 +5,7 @@ import { Vector3, Quaternion, Euler } from 'three';
 import { CardAtlas, BACK_LAYER } from '../cards/atlas.js';
 import { DeckView, faceDown, faceUp, pileY } from '../cards/deck-view.js';
 import { shuffleShow, SHUFFLE_GROUP, SHOWS } from '../cards/shuffle.js';
-import { stageFrame } from '../cards/choreo.js';
+import { stageFrame, Layers } from '../cards/choreo.js';
 import { Trails } from '../cards/trails.js';
 import { Sparks } from '../cards/sparks.js';
 import { Chips } from '../table/chips.js';
@@ -14,12 +14,17 @@ import { buildCarpet } from '../table/carpet.js';
 import { Pillows } from '../table/pillows.js';
 import { Blobs } from '../table/blobs.js';
 import { addLights } from '../render/lights.js';
-import { SPOTS, DECK, BURN, MUCK, POT, boardSpot, seatSpot, CARD_H, CARD_W, SEATS, FELT_Y, READ_SCALE } from '../table/layout.js';
+import { SPOTS, DECK, BURN, MUCK, POT, boardSpot, seatSpot, CARD_H, CARD_W, CARD_T, SEATS, FELT_Y, READ_SCALE } from '../table/layout.js';
 import { wait, finish, resume, tween, ease } from '../render/anim.js';
 import { SeatLabels } from '../ui/labels.js';
 import { loadSettings } from '../save.js';
 
 const v3 = (x, y, z) => new Vector3(x, y, z);
+// A shown hand's cards, centre to centre: 1.25× wide and fanned ±0.05, they stay 7 mm apart
+export const SHOWN_DX = 0.0925;
+// Where a lesson fans the outs: between the board and you, 2 cm up, clear of the deck, the burned cards and the muck under its ends
+const FAN = { x: 0, z: 0.16 };
+const FAN_Y = FELT_Y + 0.02;
 
 export class TableView {
   constructor(stage, quality, { labelsRoot }) {
@@ -35,6 +40,8 @@ export class TableView {
     });
     this.atlas.ensure([BACK_LAYER]);
     this.deck = new DeckView(stage, this.atlas, quality);
+    // Told when what the table shows has changed (a deal, a reveal, a scene laid): Pip moves out of the way at once
+    this.cardsChanged = new Set();
     this.chips = new Chips(stage, quality);
     this.button = createButton(quality);
     this.carpet = buildCarpet(quality);
@@ -95,6 +102,12 @@ export class TableView {
     this.burned = [];
     this.mucked = [];
     this.myCards = [];
+    this.changed();
+  }
+
+  /** What the table shows has changed */
+  changed() {
+    this.cardsChanged?.forEach((fn) => fn());
   }
 
   /** Back to an empty table: the deck squared up, no chips, no plates (between sessions) */
@@ -230,7 +243,7 @@ export class TableView {
     return Math.max(held, zoomed * 1.15);
   }
 
-  /** Your cards held up near the camera, tilted towards you and a little fanned, large at any screen shape */
+  /** Your cards held up near the camera, tilted towards you and a little fanned (apart enough that the fan never makes them meet), large at any screen shape */
   rigPose(k) {
     const cam = this.stage.camera;
     const t = Math.tan((cam.fov * Math.PI) / 360);
@@ -241,7 +254,7 @@ export class TableView {
     // Upright, the action bar spans the bottom: tucked cards stop where they still peek above it
     const ndcY = (portrait ? -0.5 : -0.62) + tuck * (portrait ? -0.15 : -0.4);
     const ndcX = portrait ? 0 : -0.04;
-    const local = v3(ndcX * d * t * aspect + (k - 0.5) * CARD_W * 1.05, ndcY * d * t, -d);
+    const local = v3(ndcX * d * t * aspect + (k - 0.5) * CARD_W * 1.12, ndcY * d * t, -d);
     const pos = local.applyMatrix4(cam.matrixWorld);
     const fan = (0.5 - k) * 0.12;
     const q = cam.quaternion.clone().multiply(new Quaternion().setFromEuler(new Euler(Math.PI / 2 - 0.32, 0, 0)))
@@ -259,8 +272,8 @@ export class TableView {
   }
 
   /**
-   * A card pitched from the deck to a pose: low over the carpet (a 1-1.5 cm hop) with 1 to 1.5 turns of spin, slowing hard, skidding a
-   * few millimetres past its place and settling back.
+   * A card pitched from the deck to a pose: off the top of the deck, then low over the carpet (a 1-1.5 cm hop) with a turn of spin,
+   * slowing hard, skidding a few millimetres past its place and settling back.
    */
   pitch(i, to, { delay = 0, duration = 0.36 } = {}) {
     const from = this.deck.pose(i).pos;
@@ -268,7 +281,7 @@ export class TableView {
     const skid = dir.lengthSq() > 1e-8 ? dir.normalize().multiplyScalar(0.004) : dir;
     const past = { ...to, pos: to.pos.clone().add(skid) };
     const spin = (1 + this.showRand() * 0.5) * (this.showRand() < 0.5 ? -1 : 1);
-    return this.deck.move(i, past, { duration, delay, lift: 0.01 + this.showRand() * 0.005, easing: ease.out, spin, group: 'deal' })
+    return this.deck.move(i, past, { duration, delay, lift: 0.01 + this.showRand() * 0.005, easing: ease.out, spin, leave: true, group: 'deal' })
       .then(() => this.deck.move(i, to, { duration: 0.1, lift: 0, group: 'deal' }));
   }
 
@@ -279,11 +292,12 @@ export class TableView {
   }
 
   /**
-   * Deals two cards to each seat in `order`, one at a time, about 0.09 s apart. Your two land in front of you, peek at a corner (Medium
-   * and High), then lift and turn up into your hand in one movement. `mine`: your two card values (null when watching).
+   * Deals two cards to each seat in `order`, one at a time, about 0.09 s apart. Your two land in front of you and peek at a corner
+   * (Medium and High); once both are down they lift and turn up into your hand, the top one first, so neither passes through the
+   * other. `mine`: your two card values (null when watching).
    */
   async deal(order, mine) {
-    const flights = [];
+    const flights = [], landed = [];
     let n = 0;
     this.myCardsMoving = true;
     this.trails?.set(true, { width: 0.006 });
@@ -298,26 +312,27 @@ export class TableView {
           this.deck.set(i, { layer: card, close: this.atlas.closeUp(card) });
           const land = this.holePose(seat, round);
           // The peek lifts the near end off the carpet: face down, that's a negative bend (a positive one bent it into the carpet)
-          flights.push(this.pitch(i, land, { delay })
-            .then(() => (this.quality.bend ? this.deck.move(i, { ...land, axis: 0, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: -0.3, group: 'deal' }) : null))
-            .then(() => this.deck.move(i, { ...this.myPose(round), peel: 0 }, { duration: 0.38, lift: 0.05, group: 'deal' })));
+          landed.push(this.pitch(i, land, { delay })
+            .then(() => (this.quality.bend ? this.deck.move(i, { ...land, axis: 0, peel: 0.55 }, { duration: 0.22, lift: 0, bendPeak: -0.3, group: 'deal' }) : null)));
         } else {
           flights.push(this.pitch(i, this.holePose(seat, round), { delay }));
         }
         this.sound?.('flick', delay);
       }
     }
-    await Promise.all(flights);
+    const up = Promise.all(landed).then(() => this.takeUp(this.myCards));
+    await Promise.all([...flights, up]);
     this.trails?.set(false);
     this.myCardsMoving = false;
     this.placeRig();
+    this.changed();
   }
 
   /**
    * Burns one (flicked, spinning, to the burn pile) and turns `cards` onto the board. The flop goes the way a casino dealer does it: the
-   * three slide together face down to the first slot, turn over as one, bending, and spread to their slots. The turn and river slide
-   * face down and flip with a bend and a light across the face; with `squeeze` (an all-in runout) the card first peels up from its near
-   * end and holds a moment (not on Low).
+   * three slide face down to the first slot, one on another, turn over as one block about its right edge, and spread to their slots. The
+   * turn and river slide face down and flip with a bend and a light across the face; with `squeeze` (an all-in runout) the card first
+   * peels up from its near end and holds a moment (not on Low).
    */
   async dealBoard(cards, { squeeze = false } = {}) {
     const burn = this.order.shift();
@@ -335,17 +350,22 @@ export class TableView {
       return { i, slot, s: boardSpot(slot) };
     });
     if (list.length > 1) {
-      // The packet: face down on the first slot, the first card at the bottom; turned over as one it's on top
+      // The packet: face down on the first slot, the first card at the bottom, each one off the deck once the one before (the burn
+      // first) has gone, and arriving once it's down (sooner, it would come in under one still dropping from its hop)
       const first = list[0].s;
-      await Promise.all(list.map(({ i }, k) => this.deck.move(i, { pos: v3(first.x, pileY(k), first.z), quat: faceDown(0), scale: READ_SCALE }, { duration: 0.3, delay: 0.08, lift: 0.012, easing: ease.out, group: 'deal' })));
-      const n = list.length;
-      await Promise.all(list.map(({ i }, k) => this.deck.move(i, { pos: v3(first.x, pileY(n - 1 - k), first.z), quat: faceUp(0) }, { duration: 0.26, lift: 0.03, bendPeak: bend ? 0.14 : 0, group: 'deal' })));
+      await Promise.all(list.map(({ i }, k) => this.deck.move(i, { pos: v3(first.x, pileY(k), first.z), quat: faceDown(0), scale: READ_SCALE }, { duration: 0.22, delay: 0.24 + k * 0.2, lift: 0.012, easing: ease.out, leave: true, group: 'deal' })));
+      // Over as one block about its right edge (half way up it, so it lies as high as before): it lands a card's width to the right,
+      // the first card on top
+      const ids = list.map(({ i }) => i);
+      const edge = v3(first.x + (CARD_W * READ_SCALE) / 2, pileY((ids.length - 1) / 2), first.z);
       this.sound?.('flip');
-      await Promise.all(list.map(({ i, s }, k) => this.deck.move(i, { pos: v3(s.x, pileY(0), s.z), quat: faceUp(0) }, { duration: 0.24, delay: k * 0.03, lift: 0.002, easing: ease.out, group: 'deal' })));
+      await this.turnBlock(ids, { pivot: edge, axis: v3(0, 0, -1), duration: 0.3, lift: 0.006 });
+      // Spread: the top card to the first slot, the others to theirs, each staying on its side of the others until it's clear
+      await this.spreadFlat(list.map(({ i, s }) => ({ i, to: { pos: v3(s.x, pileY(0), s.z), quat: faceUp(0), scale: READ_SCALE } })), { duration: 0.28 });
     } else {
       const [{ i, s }] = list;
       const spot = { pos: v3(s.x, pileY(0), s.z), quat: faceDown(0), scale: READ_SCALE };
-      await this.deck.move(i, spot, { duration: 0.3, delay: 0.08, lift: 0.012, easing: ease.out, group: 'deal' });
+      await this.deck.move(i, spot, { duration: 0.3, delay: 0.24, lift: 0.012, easing: ease.out, leave: true, group: 'deal' });
       // The squeeze lifts the near end off the carpet (face down, a negative bend), and the flip unbends it from the same peel
       if (squeeze && bend) {
         await this.deck.move(i, { ...spot, axis: 0, peel: 0.6, bend: -0.32 }, { duration: 0.35, lift: 0, group: 'deal' });
@@ -359,6 +379,7 @@ export class TableView {
     }
     await burnFlight;
     this.labels.setBoard(this.boardCards());
+    this.changed();
   }
 
   /** The board's card values, in order */
@@ -366,23 +387,81 @@ export class TableView {
     return this.board.map((i) => this.deck.pose(i).layer);
   }
 
-  /** Turns a seat's cards face up where they lie */
+  /**
+   * Turns cards over as one rigid block: half a turn about the line through `pivot` along `axis` (the right-hand rule picks the way),
+   * raised `lift` at the middle and never lower than it started, unbent. A block can't pass through itself, so its cards stay apart.
+   */
+  turnBlock(ids, { pivot, axis, angle = Math.PI, duration = 0.3, lift = 0, group = 'deal' }) {
+    const start = ids.map((i) => { const p = this.deck.pose(i); return { i, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
+    const lowest = (list) => Math.min(...list.map((c) => c.pos.y - this.deck.drop(c.quat, c.scale, 0, 0, 0)));
+    const low0 = lowest(start);
+    const turn = new Quaternion();
+    const now = start.map((c) => ({ ...c, pos: new Vector3(), quat: new Quaternion() }));
+    for (const c of start) this.deck.set(c.i, { bend: 0, peel: 0 });
+    return tween(duration, (k, t) => {
+      turn.setFromAxisAngle(axis, angle * k);
+      now.forEach((c, n) => {
+        c.pos.copy(start[n].pos).sub(pivot).applyQuaternion(turn).add(pivot);
+        c.quat.copy(start[n].quat).premultiply(turn);
+      });
+      const raise = Math.max(0, low0 - lowest(now)) + Math.sin(Math.PI * t) * lift;
+      for (const c of now) this.deck.set(c.i, { pos: c.pos.clone().setY(c.pos.y + raise), quat: c.quat });
+    }, { group });
+  }
+
+  /**
+   * Slides lying cards to where they lie next (`items`: { i, to: { pos, quat, scale } }, every pose flat), each staying above the ones
+   * it started above for as long as they overlap (choreo.js's Layers), so none slides through another; they settle to their heights as
+   * they come clear.
+   */
+  spreadFlat(items, { duration = 0.28, group = 'deal' } = {}) {
+    const from = items.map(({ i, to }) => { const p = this.deck.pose(i); return { i, to, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
+    const layers = new Layers([...from].sort((a, b) => a.pos.y - b.pos.y).map((c) => c.i));
+    const rank = new Map(layers.order.map((i, k) => [i, k]));
+    const cards = new Map();
+    const q = new Quaternion();
+    return tween(duration, (k) => {
+      for (const c of from) {
+        const toScale = c.to.scale ?? c.scale;
+        q.slerpQuaternions(c.quat, c.to.quat, k);
+        cards.set(c.i, { x: c.pos.x + (c.to.pos.x - c.pos.x) * k, z: c.pos.z + (c.to.pos.z - c.pos.z) * k, yaw: this.yawOf(q), scale: c.scale + (toScale - c.scale) * k, y: c.pos.y + (c.to.pos.y - c.pos.y) * k, rank: rank.get(c.i), quat: q.clone() });
+      }
+      layers.resolve(cards);
+      for (const [i, c] of cards) this.deck.set(i, { pos: v3(c.x, c.y, c.z), quat: c.quat, scale: c.scale });
+    }, { easing: ease.out, group });
+  }
+
+  /**
+   * Turns a seat's cards face up: they slide apart, face down, to where they'll be shown (turned to read from your seat, drawn larger),
+   * and only then turn over, bending as they turn, each on its own patch of carpet
+   */
   async reveal(seat, cards) {
     const instances = this.hole[seat];
     if (!instances) return;
     if (seat === this.me && this.myCards.length) return;
+    const shown = instances.map((i, k) => this.shownPose(seat, k));
+    await this.spreadFlat(instances.map((i, k) => ({ i, to: { ...shown[k], quat: faceDown(this.yawOf(shown[k].quat)) } })), { duration: 0.18 });
     await Promise.all(instances.map((i, k) => {
       this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(cards[k]) });
-      // Turned to read from your seat, drawn larger, bending as it turns
-      return this.deck.move(i, this.shownPose(seat, k), { duration: 0.32, delay: k * 0.06, lift: 0.03, bendPeak: this.quality.bend ? 0.12 : 0, group: 'deal' });
+      return this.deck.move(i, shown[k], { duration: 0.3, delay: k * 0.06, lift: 0.03, bendPeak: this.quality.bend ? 0.12 : 0, group: 'deal' });
     }));
     this.sound?.('flip');
+    this.changed();
   }
 
-  /** A shown hand's card k, face up where it lay, 1.25× */
+  /** The way a lying card points (its yaw) */
+  yawOf(quat) {
+    const z = v3(0, 0, 1).applyQuaternion(quat);
+    return Math.atan2(z.x, z.z);
+  }
+
+  /**
+   * A shown hand's card k, face up and 1.25×, turned to read from your seat: side by side across your screen (not along the seat's
+   * edge, which runs at a slant at the side seats and would lay one card over the other), a little fanned
+   */
   shownPose(seat, k) {
-    const s = seatSpot(seat, 0.23, (k - 0.5) * 0.086);
-    return { pos: v3(s.x, pileY(k), s.z), quat: faceUp((k - 0.5) * 0.1), scale: READ_SCALE };
+    const s = seatSpot(seat, 0.23);
+    return { pos: v3(s.x + (k - 0.5) * SHOWN_DX, pileY(k), s.z), quat: faceUp((k - 0.5) * 0.1), scale: READ_SCALE };
   }
 
   /** Your cards arrived after the deal (a room: they come sealed from the dealer): turn them up into your hand */
@@ -391,19 +470,34 @@ export class TableView {
     if (!instances?.length || this.myCards.length) return;
     this.myCardsMoving = true;
     this.myCards = instances.slice();
-    await Promise.all(instances.map((i, k) => {
-      this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(cards[k]) });
-      return this.deck.move(i, this.myPose(k), { duration: 0.42, delay: k * 0.08, lift: 0.08, group: 'deal' });
-    }));
+    instances.forEach((i, k) => this.deck.set(i, { layer: cards[k], close: this.atlas.closeUp(cards[k]) }));
+    await this.takeUp(instances, { duration: 0.42, lift: 0.08 });
     this.myCardsMoving = false;
     this.placeRig();
+    this.changed();
   }
 
-  /** The hand as it stands, laid out at once with no moves (joining a room mid-hand, or after a reload) */
+  /**
+   * Your two cards from where they were dealt (one partly over the other) into your hand: held up, the top one goes first; on the felt
+   * (Low), they slide apart face down and then turn up, each on its own patch of carpet
+   */
+  async takeUp(instances, { duration = 0.38, lift = 0.05 } = {}) {
+    if (!this.useRig) {
+      const low = instances.map((i, k) => this.lowPose(k));
+      await this.spreadFlat(instances.map((i, k) => ({ i, to: { ...low[k], quat: faceDown(this.yawOf(low[k].quat)) } })), { duration: 0.18 });
+    }
+    const n = instances.length;
+    await Promise.all(instances.map((i, k) => this.deck.move(i, { ...this.myPose(k), peel: 0 }, { duration, delay: (n - 1 - k) * 0.12, lift, group: 'deal' })));
+  }
+
+  /**
+   * The hand as it stands, laid out at once with no moves (joining a room mid-hand, after a reload, catching up). A hand that has ended
+   * stays as it ended: the board, shown hands and the winner's cards, until the next shuffle gathers them; a cancelled one is gathered.
+   */
   layHand(state, mine, order) {
     this.reset();
     const h = state.hand;
-    if (!h || h.phase === 'done') { this.stage.request(2); return; }
+    if (!h || h.voided) { this.stage.request(2); return; }
     for (let round = 0; round < 2; round++) {
       for (const seat of order) {
         const i = this.order.shift();
@@ -439,6 +533,103 @@ export class TableView {
     this.labels.setBoard(h.board);
     this.stage.shadowsDirty = true;
     this.stage.request(2);
+    this.changed();
+  }
+
+  /**
+   * What the table shows, for the play scripts: the board's cards, how many cards lie at each seat, your own cards (face up in your
+   * hand), the cards shown at each seat, and the chips in each pile. Only what's on screen: a face-down card's value is never read.
+   */
+  drawn() {
+    const shown = {};
+    for (const [seat, inst] of Object.entries(this.hole)) {
+      if (Number(seat) === this.me) continue;
+      const faces = inst.map((i) => this.faceUp(i) ? this.deck.pose(i).layer : null);
+      if (faces.some((c) => c !== null)) shown[seat] = faces;
+    }
+    return {
+      board: this.boardCards(),
+      seats: Array.from({ length: SEATS }, (_, s) => this.hole[s]?.length ?? 0),
+      mine: this.myCards.map((i) => this.deck.pose(i).layer),
+      shown,
+      stacks: Array.from({ length: SEATS }, (_, s) => this.chips.amount(`stack:${s}`)),
+      bets: Array.from({ length: SEATS }, (_, s) => this.chips.amount(`bet:${s}`)),
+      pot: this.chips.amount('pot'),
+      flying: [...this.chips.piles.keys()].filter((k) => k.startsWith('fly:')).length
+    };
+  }
+
+  /**
+   * Where the cards you need to see are on screen, in CSS px: your cards, the board (the flat HTML board too, where it's drawn), shown
+   * hands, fanned outs, and other seats' face-down cards. [{ kind, rect: { x, y, w, h } }], for keeping Pip's bubble clear of them.
+   */
+  cardRects() {
+    const out = [];
+    const cam = this.stage.camera, W = this.stage.width, H = this.stage.height;
+    const corner = new Vector3();
+    const rectOf = (i) => {
+      const p = this.deck.pose(i);
+      if (!p.visible) return null;
+      const hw = (CARD_W * (p.scale ?? 1)) / 2, hh = (CARD_H * (p.scale ?? 1)) / 2;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [cx, cz] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+        corner.set(cx, 0, cz).applyQuaternion(p.quat).add(p.pos).project(cam);
+        if (corner.z > 1) return null;
+        const x = (corner.x * 0.5 + 0.5) * W, y = (-corner.y * 0.5 + 0.5) * H;
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+      if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) return null;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    };
+    const add = (kind, i, seat) => { const rect = rectOf(i); if (rect) out.push(seat === undefined ? { kind, rect } : { kind, rect, seat }); };
+    for (const i of this.myCards) add('mine', i);
+    for (const i of this.board) add('board', i);
+    for (const [seat, inst] of Object.entries(this.hole)) {
+      if (Number(seat) === this.me && this.myCards.length) continue;
+      for (const i of inst) add(this.faceUp(i) && this.deck.pose(i).layer !== BACK_LAYER ? 'shown' : 'hidden', i, Number(seat));
+    }
+    for (const i of this.fanned ?? []) add('fan', i);
+    const flat = this.labels.board;
+    if (!flat.hidden) {
+      const r = flat.getBoundingClientRect();
+      if (r.width) out.push({ kind: 'board', rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
+    }
+    return out;
+  }
+
+  /** Whether a card's face is towards the sky */
+  faceUp(i) {
+    return new Vector3(0, 1, 0).applyQuaternion(this.deck.pose(i).quat).y > 0;
+  }
+
+  /**
+   * A still scene laid out at once (a lesson's picture or face-off, shown again when Pip pages back to it): `seats` { seat: [cards] }
+   * face up where shown hands lie, and `board` on the board's slots after one burned
+   */
+  layStill({ board = [], seats = {} }) {
+    this.reset();
+    for (const [seat, cards] of Object.entries(seats)) {
+      this.hole[seat] = cards.map((c, k) => {
+        const i = this.order.shift();
+        this.deck.set(i, { layer: c, close: this.atlas.closeUp(c), ...this.shownPose(Number(seat), k) });
+        return i;
+      });
+    }
+    if (board.length) {
+      const b = this.order.shift();
+      this.burned.push(b);
+      this.deck.set(b, { pos: v3(BURN.x, pileY(0), BURN.z), quat: faceDown(0) });
+    }
+    board.forEach((c, k) => {
+      const i = this.order.shift();
+      this.board.push(i);
+      const sp = boardSpot(k);
+      this.deck.set(i, { layer: c, close: this.atlas.closeUp(c), pos: v3(sp.x, pileY(0), sp.z), quat: faceUp(0), scale: READ_SCALE });
+    });
+    this.labels.setBoard(board);
+    this.stage.shadowsDirty = true;
+    this.stage.request(2);
+    this.changed();
   }
 
   /** Folded or mucked cards slide face down to the muck */
@@ -447,14 +638,16 @@ export class TableView {
     if (!instances?.length) return;
     if (seat === this.me) this.myCards = [];
     delete this.hole[seat];
-    await Promise.all(instances.map((i, k) => {
+    // The top card first, so the one under it never rises through it
+    await Promise.all([...instances].reverse().map((i, k) => {
       this.mucked.push(i);
       const n = this.mucked.length;
       this.deck.set(i, { close: -1, glow: 0, dim: 0 });
       return this.deck.move(i, { pos: v3(MUCK.x + Math.sin(n * 2.3) * 0.012, pileY(n), MUCK.z + Math.cos(n * 1.7) * 0.012), quat: faceDown(n * 0.7), scale: 1 }, {
-        duration: 0.3, delay: k * 0.05, lift: 0.03, group: 'deal'
+        duration: 0.3, delay: k * 0.08, lift: 0.03, group: 'deal'
       });
     }));
+    this.changed();
   }
 
   /** Lights up the cards that made a hand, and lifts them 6 mm: card values from the board and a seat's hole */
@@ -497,29 +690,53 @@ export class TableView {
     this.labels.setBoard(this.boardCards());
   }
 
-  /** The outs laid face up in a glowing fan between the board and you, taken from the cards still in the deck (lessons and drills) */
+  /**
+   * The outs held face up in a glowing fan just above the carpet between the board and you (lessons and drills): the top cards of the
+   * deck, lifted off as one packet, turned over as one and spread
+   */
   async fanOuts(cards) {
     await this.unfan();
     const n = cards.length;
     if (!n) return;
     const span = Math.min(0.62, 0.045 * n);
-    this.fanned = [];
-    const flights = cards.map((card, k) => {
-      const i = this.order[this.order.length - 1 - k];
-      this.fanned.push(i);
-      const f = n === 1 ? 0 : k / (n - 1) - 0.5;
-      this.deck.set(i, { layer: card, glow: 1 });
-      return this.deck.move(i, { pos: v3(f * span, pileY(k), 0.16 + Math.abs(f) * 0.03), quat: faceUp(-f * 0.5) }, { duration: 0.35, delay: k * 0.04, lift: 0.05, group: 'deal' });
-    });
+    // The top n of the deck, top first: off it as one packet, over to the middle of the fan
+    const ids = this.order.slice(0, n);
+    this.fanned = ids;
+    this.fanHome = ids.map((i) => ({ pos: this.deck.pose(i).pos.clone(), quat: this.deck.pose(i).quat.clone() }));
+    ids.forEach((i, k) => this.deck.set(i, { layer: cards[k], glow: 1 }));
+    const top = this.fanHome[0].pos;
+    this.fanShift = v3(FAN.x - top.x, FAN_Y + (n - 0.5) * CARD_T - top.y, FAN.z - top.z);
+    await this.moveBlock(ids, this.fanShift, { duration: 0.3, lift: 0.01 });
+    // Over as one block, the top card now at the bottom, and spread: each card stays on its side of the others until it's clear
     this.sound?.('flip');
-    await Promise.all(flights);
+    await this.turnBlock(ids, { pivot: v3(FAN.x, FAN_Y + (n * CARD_T) / 2, FAN.z), axis: v3(0, 0, 1), duration: 0.26 });
+    await this.spreadFlat(ids.map((i, k) => {
+      const f = n === 1 ? 0 : k / (n - 1) - 0.5;
+      return { i, to: { pos: v3(FAN.x + f * span, FAN_Y + (k + 0.5) * CARD_T, FAN.z + Math.abs(f) * 0.03), quat: faceUp(-f * 0.5) } };
+    }), { duration: 0.3 });
+    this.changed();
   }
 
+  /** The fan back the way it came: gathered, turned over as one, and down onto the deck where it was */
   async unfan() {
-    const list = this.fanned ?? [];
+    const ids = this.fanned ?? [];
     this.fanned = null;
-    await Promise.all(list.map((i, k) => this.deck.move(i, { pos: v3(DECK.x, pileY(k), DECK.z), quat: faceDown(0) }, { duration: 0.25, delay: k * 0.015, lift: 0.03, group: 'deal' })
-      .then(() => this.deck.set(i, { layer: BACK_LAYER, glow: 0 }))));
+    if (!ids.length) return;
+    const n = ids.length;
+    await this.spreadFlat(ids.map((i, k) => ({ i, to: { pos: v3(FAN.x, FAN_Y + (k + 0.5) * CARD_T, FAN.z), quat: faceUp(0) } })), { duration: 0.22 });
+    await this.turnBlock(ids, { pivot: v3(FAN.x, FAN_Y + (n * CARD_T) / 2, FAN.z), axis: v3(0, 0, -1), duration: 0.22 });
+    await this.moveBlock(ids, this.fanShift.clone().negate(), { duration: 0.25, lift: 0.01 });
+    ids.forEach((i, k) => this.deck.set(i, { ...this.fanHome[k], layer: BACK_LAYER, glow: 0 }));
+    this.changed();
+  }
+
+  /** Moves cards as one rigid packet by `shift`, raised `lift` at the middle */
+  moveBlock(ids, shift, { duration = 0.3, lift = 0, group = 'deal' } = {}) {
+    const start = ids.map((i) => this.deck.pose(i).pos.clone());
+    const pos = new Vector3();
+    return tween(duration, (k, t) => {
+      ids.forEach((i, n) => this.deck.set(i, { pos: pos.copy(start[n]).addScaledVector(shift, k).setY(pos.y + Math.sin(Math.PI * t) * lift) }));
+    }, { group });
   }
 
   /**

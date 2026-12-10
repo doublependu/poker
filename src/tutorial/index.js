@@ -32,6 +32,7 @@ async function runLesson(app, id) {
   app.endGame();
   const coach = await app.loadCoach();
   coach.always = true;
+  coach.startLesson();
   app.hidePanel('playing');
   await app.stage.setView('table');
   let finished = false;

@@ -9,6 +9,18 @@ export const CORNER = 0.003;
 /** The faces' grid where the cards bend: squares across, and along */
 export const GRID = { nx: 6, nz: 9 };
 
+/**
+ * The bend's height at c (-1 to 1 along the bent axis), in half-lengths towards the face: material.js's bendShape, kept the same. A bow
+ * about the middle, or with `peel` a lift of the end at sign(peel). A card lying face down has its face on the carpet, so lifting its end
+ * off the carpet takes a negative bend.
+ */
+export function bendHeight(c, k, peel) {
+  if (Math.abs(peel) < 0.001) return k * (1 - c * c);
+  const sgn = Math.sign(peel), span = 2 * Math.abs(peel);
+  const s = Math.max(0, (c - sgn * (1 - span)) * sgn) / span;
+  return k * s * s;
+}
+
 export function cardGeometry({ nx = GRID.nx, nz = GRID.nz } = {}) {
   const pos = [], nor = [], uv = [], side = [], index = [];
   const hw = CARD_W / 2, hh = CARD_H / 2, ht = CARD_T / 2;

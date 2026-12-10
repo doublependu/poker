@@ -1,9 +1,13 @@
-// Poker in a p3p2 room. The room's log is the game: every page applies every op through state.js and draws what happened. One page deals
-// each hand: the table screen if there is one, else the p3p2 host. It shuffles, logs a commitment for every card, seals each player's two
-// cards to that player alone (sendEach, AES-GCM), turns the board, shows hands at showdown, and runs the robots. Anyone may log a timeout
-// once a player's clock has run out by the server's time, or void a hand whose dealer has gone quiet.
+// Poker in a p3p2 room. The room's log is the game: every page applies every op through state.js and draws what happened. A page that
+// falls behind (in the background, or drawing slower than the table plays) skips to now and lays the table out from the state at once.
+// One page deals each hand (designated()): the table screen if there is one, else the player who pressed Deal from my page, else the p3p2
+// host, which is usually whoever opened the room, and who plays as well. It shuffles, logs a commitment for every card, seals each
+// player's two cards to that player alone (sendEach, AES-GCM), turns the board, shows hands at showdown, and runs the robots. Anyone may
+// log a timeout once a player's clock has run out by the server's time, or void a hand whose dealer has gone quiet. A status line on
+// every page says what the table is doing and who it waits for (status.js).
 
 import { netApply, createNet, sanitize, places, seatOf, waitingOnDealer, waitingFor, nextHandAt, VOID_MS } from './state.js';
+import { statusLine } from './status.js';
 import { commitDeck, opens } from './commit.js';
 import { myKeys, sharedKey, seal, unseal } from './seal.js';
 import { legalMoves, potTotal, canMuck } from '../poker/table.js';
@@ -15,10 +19,16 @@ import { createBrain } from '../bots/brain.js';
 import { Presenter } from '../game/presenter.js';
 import { setViewSeat } from '../table/layout.js';
 import { toast, announce } from '../ui/dom.js';
+import { finish, resume } from '../render/anim.js';
+import { SHUFFLE_GROUP } from '../cards/shuffle.js';
 import { chipsText } from '../ui/labels.js';
 import { loadSettings } from '../save.js';
 
 const DEAL_STORE = 'poker-net-deal';
+// The tween groups a catch-up ends at once
+const GROUPS = ['deal', 'cards', 'chips', SHUFFLE_GROUP];
+// A batch that waited this long to be drawn means the page is behind
+const LAG_MS = 8000;
 
 /** A colour for a person, from their player id */
 export function colorFor(pid) {
@@ -50,6 +60,10 @@ export class RoomGame {
     this.stopped = false;
     this.presenter = new Presenter({ view: this.view, sound: (n) => app.sound.play(n), me: -1, rng: this.rng });
     this.frames = 0;
+    this.catching = false; // skipping to now
+    this.missed = false; // an op came while the page was in the background
+    this.dealingDrawn = false; // drawing a hand's shuffle and deal
+    this.opened = false;
   }
 
   get pid() { return this.room.self.pid; }
@@ -67,13 +81,17 @@ export class RoomGame {
     } catch { /* none */ }
     this.offs.push(
       room.on('hole', (data, from) => this.onHole(data, from)),
-      room.on('hole?', (data, from) => this.onHoleAsked(data, from)),
+      room.on('hole-ask', (data, from) => this.onHoleAsked(data, from)),
       room.on('member-state', () => this.changed()),
       room.on('member-join', () => this.changed()),
       room.on('member-leave', () => this.changed()),
       room.on('host-change', () => this.changed()),
+      room.on('status', () => this.changed()),
       room.on('close', (reason) => this.closed(reason))
     );
+    const visible = () => { if (!document.hidden) this.changed(); };
+    document.addEventListener('visibilitychange', visible);
+    this.offs.push(() => document.removeEventListener('visibilitychange', visible));
     await room.log.open({
       load: (state) => { if (state?.v === 1 && state.table) this.net = state; },
       apply: (op, entry) => this.onOp(op, entry),
@@ -81,6 +99,7 @@ export class RoomGame {
     });
     this.ready = true;
     this.relayout();
+    this.opened = true;
     this.timer = setInterval(() => this.tick(), 400);
     this.tick();
   }
@@ -92,6 +111,7 @@ export class RoomGame {
     const before = this.net;
     this.net = r.net;
     if (!this.ready || entry.replayed) return;
+    if (op.t === 'start') this.startedAt = { no: op.no, at: Date.now() };
     const seat = seatOf(this.net, this.pid);
     if (seat !== this.mySeat || (op.t === 'screen' && entry.pid === this.pid)) { this.relayout(); return; }
     // Someone else sat down or left, or a robot joined: the cushions' colours
@@ -100,22 +120,58 @@ export class RoomGame {
     this.changed();
   }
 
-  /** Plays one op's events, after any still playing */
+  /**
+   * Plays one op's events, after any still playing. A page that's behind skips to now instead: ops that came while it was in the
+   * background, a new hand while two batches still wait, more than six waiting, or one that waited LAG_MS.
+   */
   present(events, before, state) {
     if (!events.length) return;
+    const arrived = performance.now();
+    const starts = events.some((e) => e.type === 'handStart');
+    if (document.hidden) this.missed = true;
+    if (!this.catching && (this.missed || this.queued > 6 || (starts && this.queued >= 2))) this.beginCatchUp();
     this.queued++;
     this.chain = this.chain.then(async () => {
       if (this.stopped) return;
+      if (!this.catching && performance.now() - arrived > LAG_MS) this.beginCatchUp();
+      if (this.catching) {
+        if (this.queued === 1) this.catchUp();
+        return;
+      }
       const no = state.hand?.no;
-      const starts = events.some((e) => e.type === 'handStart');
       if (starts && this.app.actions.mode === 'result') this.app.actions.hide();
-      await this.presenter.present(events, { state, before, myHole: no ? this.holes[no] ?? null : null, noShuffle: loadSettings().shuffle === 'off' });
+      this.dealingDrawn = starts;
+      try {
+        await this.presenter.present(events, { state, before, myHole: no ? this.holes[no] ?? null : null, noShuffle: loadSettings().shuffle === 'off' });
+      } finally { this.dealingDrawn = false; }
       if (starts && this.holes[no]) await this.view.receiveMine(this.holes[no]);
       if (events.some((e) => e.type === 'handEnd')) this.afterShowdown(state);
     }).catch((error) => console.warn('present', error)).finally(() => { this.queued--; this.tick(); });
   }
 
-  /** Everything drawn again from the state, at once: on opening, and whenever your seat changes */
+  /** Behind: what's moving ends at once, and the batches still waiting are skipped */
+  beginCatchUp() {
+    this.catching = true;
+    for (const g of GROUPS) finish(g);
+    this.status();
+  }
+
+  /** The last batch of a catch-up: the table laid out from the state, as on joining */
+  catchUp() {
+    this.catchUps = (this.catchUps ?? 0) + 1;
+    for (const g of GROUPS) resume(g);
+    this.catching = false;
+    this.missed = false;
+    this.presenter.lastAction = {};
+    this.presenter.winners.clear();
+    this.view.clearGlow();
+    this.relayout();
+    const h = this.net.table.hand;
+    if (this.app.actions.mode === 'result' && this.resultNo !== h?.no) this.app.actions.hide();
+    if (h?.phase === 'done' && this.net.hand?.showdown && this.resultNo !== h.no) this.afterShowdown(this.net.table);
+  }
+
+  /** Everything drawn again from the state, at once: on opening, whenever your seat changes, and catching up */
   relayout() {
     this.mySeat = seatOf(this.net, this.pid);
     const screen = this.net.screen === this.pid;
@@ -125,12 +181,15 @@ export class RoomGame {
     this.presenter.me = me;
     this.view.labels.me = me;
     this.presenter.labels.me = me;
+    // Only a new room opens a new pack
+    const count = this.view.handCount;
     this.view.tidy();
+    if (this.opened) this.view.handCount = count;
     const t = this.net.table;
     this.view.syncChips(t);
     if (t.button >= 0) this.view.moveButton(t.button, false);
     const h = t.hand;
-    if (h && h.phase !== 'done' && this.net.hand) this.view.layHand(t, this.holes[h.no] ?? null, this.net.hand.order);
+    if (h && this.net.hand?.no === h.no) this.view.layHand(t, this.holes[h.no] ?? null, this.net.hand.order);
     this.names();
     this.presenter.refresh(t);
     this.view.pillows.setClosed(screen);
@@ -141,6 +200,7 @@ export class RoomGame {
 
   names() {
     const colors = {};
+    this.presenter.names = {};
     for (const [seat, id] of Object.entries(this.net.bots)) {
       const r = robotById(id);
       if (r) { colors[seat] = r.look.body; this.presenter.colors[seat] = r.look.body; }
@@ -148,13 +208,12 @@ export class RoomGame {
     for (const [seat, pid] of Object.entries(this.net.owners)) {
       colors[seat] = colorFor(pid);
       this.presenter.colors[seat] = colors[seat];
-      this.presenter.tags[seat] = this.away(pid) ? 'away' : '';
     }
     this.app.view.pillows.colour(colors);
   }
 
   /** The player ids with a page here */
-  present() {
+  herePids() {
     return new Set(this.room.members.filter((m) => m.state === 'here').map((m) => m.pid));
   }
 
@@ -179,9 +238,9 @@ export class RoomGame {
     pending.then((v) => {
       if (v === 'rebuy') { this.room.log.submit({ t: 'rebuy', seat: this.mySeat }); return; }
       if (v !== 'next') return;
+      // The card goes; the status line says who the table still waits for
       this.sendReady(h.no);
-      // Still waiting on others: say so
-      if (!this.stopped && this.net.table.hand?.no === h.no) this.app.actions.showResult({ lines: [], buttons: [], note: this.waitText() });
+      this.changed();
     });
   }
 
@@ -193,11 +252,11 @@ export class RoomGame {
 
   /** 'Waiting for Bo and Cy · 14 s', leaving yourself out */
   waitText() {
-    const seats = waitingFor(this.net, this.present()).filter((s) => s !== this.mySeat);
+    const seats = waitingFor(this.net, this.herePids()).filter((s) => s !== this.mySeat);
     if (!seats.length || !this.net.running) return null;
     const names = seats.map((s) => this.net.table.seats[s]?.name ?? `Seat ${s + 1}`);
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-    const left = Math.max(0, Math.ceil((nextHandAt(this.net, this.present()) - this.room.now()) / 1000));
+    const left = Math.max(0, Math.ceil((nextHandAt(this.net, this.herePids()) - this.room.now()) / 1000));
     return `Waiting for ${list} · ${left} s`;
   }
 
@@ -210,17 +269,64 @@ export class RoomGame {
     if (!this.ready || this.stopped) return;
     const h = this.net.table.hand;
     const away = new Set(Object.entries(this.net.owners).filter(([, pid]) => this.away(pid)).map(([s]) => Number(s)));
+    // The page that deals has "deals" on its plate
+    const dealer = this.dealerPid();
+    for (let s = 0; s < this.net.table.size; s++) this.presenter.tags[s] = dealer && this.net.owners[s] === dealer ? 'deals' : '';
     if (!this.queued) this.presenter.refresh(this.net.table, { away });
-    // The clock on whoever is to act
+    // The clock on whoever is to act: full until the shuffle and the deal (or a street's cards) have been drawn, then emptying
     const key = `${h?.no}:${this.net.seq}`;
     if (key !== this.clockKey) {
       this.clockKey = key;
       const live = h && h.phase === 'bet' && this.net.bots[h.toAct] === undefined;
-      const left = live ? (this.net.turnTs + this.net.settings.seconds * 1000 - this.room.now()) / 1000 : 0;
-      this.view.labels.setClock(live ? h.toAct : -1, Math.max(0, left));
+      const now = this.room.now(), total = this.net.settings.seconds;
+      const left = live ? Math.min(total, (this.net.turnTs + total * 1000 - now) / 1000) : 0;
+      const delay = live ? Math.max(0, (this.net.turnTs - now) / 1000) : 0;
+      this.view.labels.setClock(live ? h.toAct : -1, Math.max(0, left), delay);
     }
     this.controls();
     this.tick();
+  }
+
+  /** The page that deals: this hand's dealer while a hand is in play, else the one that would deal the next */
+  dealerPid() {
+    const h = this.net.table.hand;
+    if (h && h.phase !== 'done') return this.net.hand?.dealerPid ?? null;
+    return this.designated()?.pid ?? null;
+  }
+
+  /** How the status line names a page: "your page", "the table screen", "Ada’s page" */
+  pageLabel(pid) {
+    if (pid === this.pid) return this.net.screen === this.pid ? 'this screen' : 'your page';
+    if (pid === this.net.screen) return 'the table screen';
+    const seat = seatOf(this.net, pid);
+    const name = seat >= 0 ? this.net.table.seats[seat]?.name : this.room.members.find((m) => m.pid === pid)?.name;
+    return `${name ?? 'another player'}’s page`;
+  }
+
+  /** 'here', 'away' or 'lost' for a player's best page, or null when none is in the room */
+  presence(pid) {
+    const ms = this.room.members.filter((m) => m.pid === pid);
+    if (!ms.length) return null;
+    return ms.some((m) => m.state === 'here') ? 'here' : ms.some((m) => m.state === 'away') ? 'away' : 'lost';
+  }
+
+  /** The status line, recomputed on every change and tick; a screen reader hears it when who or what changes */
+  status() {
+    if (!this.ready || this.stopped) return;
+    const h = this.net.table.hand;
+    const pid = this.dealerPid();
+    const line = statusLine({
+      net: this.net, me: this.mySeat, screen: this.net.screen === this.pid, presence: (p) => this.presence(p),
+      dealer: pid ? { pid, label: this.pageLabel(pid) } : null, now: this.room.now(), connected: this.room.status !== 'reconnecting',
+      catching: this.catching, dealing: this.dealingDrawn, hasCards: !!(h && this.holes[h.no])
+    });
+    this.statusText = line.text;
+    this.app.actions.setStatus(line.text, { screen: this.net.screen === this.pid });
+    if (line.key !== this.statusKey) {
+      const first = this.statusKey === undefined;
+      this.statusKey = line.key;
+      if (!first) announce(line.text);
+    }
   }
 
   submit(op, once) {
@@ -234,18 +340,25 @@ export class RoomGame {
   }
 
   // --- who deals ---
+  /**
+   * The page that deals the next hand: the table screen, if it's here; else the player who pressed Deal from my page, if they're here;
+   * else the p3p2 host; else, while the host is away, the earliest page here. Pages may disagree for a moment as presence changes: the
+   * room takes only the first `start` for a hand.
+   */
   designated() {
-    const screen = this.net.screen && this.room.members.find((m) => m.pid === this.net.screen && m.state === 'here');
-    return screen ?? this.room.host;
+    const here = (pid) => (pid ? this.room.members.find((m) => m.pid === pid && m.state === 'here') : null);
+    const host = this.room.host;
+    return here(this.net.screen) ?? here(this.net.dealer) ?? (host?.state === 'here' ? host : null) ?? this.room.members.find((m) => m.state === 'here') ?? host;
   }
 
   amDesignated() {
     return this.designated()?.id === this.room.self.id;
   }
 
-  /** Runs often: your turn, the dealer's jobs, clocks that ran out */
+  /** Runs often: your turn, the dealer's jobs, clocks that ran out, the status line */
   tick() {
     if (!this.ready || this.stopped) return;
+    this.status();
     const t = this.net.table, h = t.hand;
     const live = h && h.phase !== 'done';
     const now = this.room.now();
@@ -261,7 +374,7 @@ export class RoomGame {
       const dealer = this.room.members.filter((m) => m.pid === this.net.hand?.dealerPid);
       if (dealer.length && !this.sent.has(`ask:${h.no}:${Math.floor(now / 4000)}`)) {
         this.sent.add(`ask:${h.no}:${Math.floor(now / 4000)}`);
-        this.room.send('hole?', { no: h.no }, { to: dealer.map((m) => m.id) });
+        this.room.send('hole-ask', { no: h.no }, { to: dealer.map((m) => m.id) });
       }
     }
     // A clock that ran out, or a dealer gone quiet
@@ -287,7 +400,7 @@ export class RoomGame {
         if (empty >= 0 && robot) { this.submit({ t: 'bot', seat: empty, robot: robot.id }, `bot${empty}`); return; }
       }
       const ready = t.seats.filter((p) => p && p.stack > 0 && !p.out).length;
-      if (ready < 2 || now < nextHandAt(this.net, this.present())) return;
+      if (ready < 2 || now < nextHandAt(this.net, this.herePids())) return;
       const no = t.handNo + 1;
       if (this.dealing?.no !== no) {
         const deck = shuffledDeck(this.rng);
@@ -435,7 +548,7 @@ export class RoomGame {
     } else if (this.mySeat < 0) {
       const empty = t.seats.findIndex((p) => !p);
       if (empty >= 0) buttons.push(['Take a seat', () => this.room.log.submit({ t: 'seat', seat: empty, name: this.room.self.name }), true]);
-      if (!this.net.screen) buttons.push(['Use this screen as the table', () => this.room.log.submit({ t: 'screen' }), false]);
+      if (!this.net.screen) buttons.push(['This screen is the table (deals, doesn’t play)', () => this.room.log.submit({ t: 'screen' }), false]);
     } else if (me && me.stack === 0 && !(live && h.inHand[this.mySeat])) {
       if (this.net.settings.rebuy) buttons.push([`Rebuy ${chipsText(this.net.settings.buyIn)}`, () => this.room.log.submit({ t: 'rebuy', seat: this.mySeat }), true]);
     } else if (me?.out) {
@@ -443,6 +556,7 @@ export class RoomGame {
     } else if (!this.net.running) {
       const seated = t.seats.filter(Boolean).length;
       buttons.push([seated + Math.max(0, this.net.settings.robots - Object.keys(this.net.bots).length) >= 2 ? 'Deal' : 'Waiting for players…', () => this.room.log.submit({ t: 'go' }), true]);
+      if (this.canDealHere()) buttons.push(['Deal from my page', () => this.dealHere(), false]);
       buttons.push(['Leave seat', () => this.room.log.submit({ t: 'leave', seat: this.mySeat }), false]);
     }
     const key = buttons.map((b) => b[0]).join('|');
@@ -450,6 +564,23 @@ export class RoomGame {
     this.controlsKey = key;
     if (buttons.length) a.showButtons(buttons);
     else if (a.mode === 'buttons') a.hide();
+  }
+
+  /** Deal from my page: offered to a seated player (or the table screen) while another page deals */
+  canDealHere() {
+    if (this.mySeat < 0 && this.net.screen !== this.pid) return false;
+    return !this.amDesignated() && this.net.dealer !== this.pid;
+  }
+
+  dealHere() {
+    if (!this.canDealHere()) return;
+    this.room.log.submit({ t: 'dealer' });
+    toast('Your page deals from the next hand. The game never shows you the deck, though your browser’s developer tools could.', 5);
+  }
+
+  /** Extra buttons for the pause menu: [label, action, note] */
+  pauseItems() {
+    return this.canDealHere() ? [['Deal from my page', () => this.dealHere(), 'Your page holds the deck for each hand: the game never shows it, though your browser’s developer tools could.']] : [];
   }
 
   closed(reason) {
@@ -469,6 +600,7 @@ export class RoomGame {
     if (this.mySeat >= 0) this.room.log.submit({ t: 'leave', seat: this.mySeat });
     for (const off of this.offs) off?.();
     this.cancelAsk();
+    this.app.actions.setStatus(null);
     this.brain.dispose();
     setViewSeat(0);
     this.view.me = 0;
@@ -481,9 +613,17 @@ export class RoomGame {
   visible() {
     const t = this.net.table, h = t.hand;
     return {
-      mode: 'room', me: this.mySeat, screen: this.net.screen === this.pid, running: this.net.running, dealer: this.amDesignated(),
+      mode: 'room', me: this.mySeat, screen: this.net.screen === this.pid, running: this.net.running, dealer: this.amDesignated(), dealing: this.net.hand?.dealerPid === this.pid,
+      queued: this.queued, catching: this.catching, status: this.statusText ?? null, connection: this.room.status,
+      nextAt: nextHandAt(this.net, this.herePids()) - this.room.now(), dealerPage: this.designated()?.name ?? null, startedAt: this.startedAt ?? null,
       seats: t.seats.map((p) => (p ? { name: p.name, stack: p.stack, out: p.out } : null)),
-      hand: h ? { no: h.no, phase: h.phase, street: h.street, toAct: h.toAct, board: h.board.slice(), pot: potTotal(t), mine: this.myHole(), mySalts: h ? this.salts[h.no] ?? null : null, shown: h.shown.map((x) => x?.slice() ?? null), inHand: h.inHand.slice(), folded: h.folded.slice(), result: h.result ? { won: h.result.won.slice() } : null } : null,
+      hand: h ? {
+        no: h.no, phase: h.phase, street: h.street, toAct: h.toAct, board: h.board.slice(), pot: potTotal(t), mine: this.myHole(), mySalts: h ? this.salts[h.no] ?? null : null,
+        shown: h.shown.map((x) => x?.slice() ?? null), inHand: h.inHand.slice(), folded: h.folded.slice(), mucked: h.mucked.slice(), bets: h.bets.slice(),
+        middle: h.committed.reduce((a, b) => a + b, 0) - h.bets.reduce((a, b) => a + b, 0), voided: !!h.voided, showdown: !!this.net.hand?.showdown,
+        result: h.result ? { won: h.result.won.slice(), byFolds: !!h.result.byFolds } : null
+      } : null,
+      catchUps: this.catchUps ?? 0,
       legal: h && h.toAct === this.mySeat ? legalMoves(t, this.mySeat) : null,
       chips: t.seats.reduce((a, p) => a + (p?.stack ?? 0), 0) + (h && h.phase !== 'done' ? potTotal(t) : 0),
       seq: this.net.seq

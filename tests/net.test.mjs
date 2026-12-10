@@ -1,7 +1,7 @@
 // The room's ops: who may do what, commitments that must open, clocks by the server's time, and the sealing round trip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createNet, netApply, places, seatOf, VOID_MS, BETWEEN_MS, READY_MS, waitingFor, nextHandAt } from '../src/net/state.js';
+import { createNet, netApply, places, seatOf, VOID_MS, BETWEEN_MS, READY_MS, START_GRACE, STREET_GRACE, waitingFor, nextHandAt } from '../src/net/state.js';
 import { commitDeck, opens, sha256, hashCard } from '../src/net/commit.js';
 import { shuffledDeck, seededRng } from '../src/poker/deck.js';
 import { legalMoves } from '../src/poker/table.js';
@@ -92,6 +92,50 @@ test('a clock runs out only by the server’s time', () => {
   const late = { pid: 'pid-anyone', ts: net.turnTs + 30_000 };
   net = must(net, { t: 'timeout', no: h.no, seat: h.toAct }, late);
   assert.notEqual(net.table.hand.toAct, h.toAct);
+});
+
+test('the first clock of a hand waits for the shuffle and the deal, and a street’s for its cards', () => {
+  const before = clock;
+  let { net, deck, salts } = deal(setup());
+  const h = net.table.hand;
+  const startTs = net.lastTs;
+  assert.ok(startTs > before);
+  assert.equal(net.turnTs, startTs + START_GRACE);
+  // 30 s after the deal is too early; 30 s after the grace is not
+  assert.ok(netApply(net, { t: 'timeout', no: h.no, seat: h.toAct }, { pid: B, ts: startTs + 30_000 }).error);
+  assert.equal(netApply(net, { t: 'timeout', no: h.no, seat: h.toAct }, { pid: B, ts: startTs + START_GRACE + 30_000 }).error, null);
+  // A move: the next clock starts at once
+  net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: 'call' }, at(h.toAct === 0 ? A : B));
+  assert.equal(net.turnTs, net.lastTs);
+  const n = net.table.hand.toAct;
+  net = must(net, { t: 'act', no: h.no, seat: n, move: 'check' }, at(n === 0 ? A : B));
+  const flop = places(net.hand.order).board[0];
+  net = must(net, { t: 'board', no: h.no, cards: flop.map((p) => deck[p]), salts: flop.map((p) => salts[p]) }, at(A));
+  assert.equal(net.turnTs, net.lastTs + STREET_GRACE);
+  // A quiet dealer is still timed from the last op, not the clock
+  assert.equal(net.lastTs + VOID_MS > net.turnTs, true);
+});
+
+test('a player or the table screen can ask to deal; only they can stop', () => {
+  let net = setup();
+  assert.equal(net.dealer, null);
+  assert.ok(netApply(net, { t: 'dealer' }, at('pid-watcher')).error, 'someone watching can’t deal');
+  net = must(net, { t: 'dealer' }, at(B));
+  assert.equal(net.dealer, B);
+  assert.ok(netApply(net, { t: 'dealer' }, at(B)).error, 'already');
+  assert.ok(netApply(net, { t: 'dealer', off: true }, at(A)).error, 'not Ada’s to stop');
+  net = must(net, { t: 'dealer' }, at(A));
+  assert.equal(net.dealer, A);
+  net = must(net, { t: 'dealer', off: true }, at(A));
+  assert.equal(net.dealer, null);
+  // Leaving your seat stops it
+  net = must(net, { t: 'dealer' }, at(B));
+  net = must(net, { t: 'leave', seat: 3 }, at(B));
+  assert.equal(net.dealer, null);
+  // The table screen can too
+  net = must(net, { t: 'screen' }, at(T));
+  net = must(net, { t: 'dealer' }, at(T));
+  assert.equal(net.dealer, T);
 });
 
 test('a hand that waits on a quiet dealer can be voided, and every chip goes back', () => {
@@ -193,4 +237,119 @@ test('sealing round trip between two key pairs (WebCrypto)', async () => {
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, ka, new TextEncoder().encode('{"cards":[1,2]}'));
   const pt = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, kb, ct));
   assert.equal(pt, '{"cards":[1,2]}');
+});
+
+// --- the status line (status.js): one test per row of plan 2's table ---
+import { statusLine } from '../src/net/status.js';
+
+function line(net, over = {}) {
+  const presence = over.presence ?? (() => 'here');
+  return statusLine({
+    net, me: 0, screen: false, presence, now: net.lastTs + 100, connected: true, catching: false, dealing: false, hasCards: true,
+    dealer: { pid: A, label: 'your page' }, ...over
+  }).text;
+}
+
+test('status: watching, seated alone, and before the first deal', () => {
+  let net = createNet({ robots: 0 });
+  assert.equal(line(net, { me: -1 }), 'Take a seat to play, or watch from here');
+  net = must(net, { t: 'seat', seat: 0, name: 'Ada' }, at(A));
+  assert.match(line(net), /^Waiting for another player: send them the invite link/);
+  net = must(net, { t: 'seat', seat: 3, name: 'Bo' }, at(B));
+  assert.equal(line(net, { me: 3, dealer: { pid: A, label: 'Ada’s page' } }), 'Press Deal when everyone’s in · Ada’s page deals');
+  // With robots to come, one player is enough to deal
+  let solo = must(createNet({ robots: 2 }), { t: 'seat', seat: 0, name: 'Ada' }, at(A));
+  assert.match(line(solo), /^Press Deal/);
+  void solo;
+});
+
+test('status: between hands, a late deal, and the hand being dealt', () => {
+  let net = setup();
+  assert.match(line(net), /^Next hand in \d+ s · your page deals$/);
+  const late = { now: net.lastTs + BETWEEN_MS + 4000, dealer: { pid: B, label: 'Bo’s page' } };
+  assert.equal(line(net, { ...late, presence: (p) => (p === B ? 'away' : 'here') }), 'Waiting for Bo’s page to deal: it’s in the background');
+  assert.equal(line(net, { ...late, presence: (p) => (p === B ? 'lost' : 'here') }), 'Waiting for Bo’s page to deal: its connection dropped');
+  ({ net } = deal(net));
+  assert.equal(line(net, { dealing: true, dealer: { pid: A, label: 'Ada’s page' } }), `Hand ${net.table.hand.no} · Ada’s page is dealing`);
+});
+
+test('status: turns, robots, late cards and an away player', () => {
+  let { net } = deal(setup());
+  const h = net.table.hand;
+  const mine = h.toAct;
+  assert.match(line(net, { me: mine, now: net.lastTs }), /^Your turn · 30 s$/);
+  // The grace: the clock still says 30 s until it starts
+  assert.equal(line(net, { me: mine, now: net.turnTs + 10_000 }), 'Your turn · 20 s');
+  const other = mine === 0 ? 3 : 0;
+  const name = net.table.seats[mine].name;
+  assert.match(line(net, { me: other }), new RegExp(`^${name} to act · \\d+ s$`));
+  const pid = mine === 0 ? A : B;
+  assert.match(line(net, { me: other, presence: (p) => (p === pid ? 'away' : 'here') }), new RegExp(`· ${name}’s page: it’s in the background$`));
+  assert.equal(line(net, { me: other, hasCards: false, now: net.lastTs + 3000, dealer: { pid: A, label: 'Ada’s page' } }), 'Waiting for your cards from Ada’s page…');
+  // A robot to act
+  let r = setup();
+  r = must(r, { t: 'bot', seat: 1, robot: 'rivet' }, at(A));
+  ({ net: r } = deal(r));
+  for (let guard = 0; guard < 4 && r.bots[r.table.hand.toAct] === undefined; guard++) {
+    const s = r.table.hand.toAct;
+    r = must(r, { t: 'act', no: r.table.hand.no, seat: s, move: legalMoves(r.table, s).check ? 'check' : 'call' }, at(s === 0 ? A : B));
+  }
+  assert.equal(line(r), 'Rivet (robot) is thinking');
+});
+
+test('status: streets, the showdown, and Next hand', () => {
+  let { net, deck, salts } = deal(setup());
+  const h = net.table.hand;
+  net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: 'call' }, at(h.toAct === 0 ? A : B));
+  const n = net.table.hand.toAct;
+  net = must(net, { t: 'act', no: h.no, seat: n, move: 'check' }, at(n === 0 ? A : B));
+  const ada = { pid: A, label: 'Ada’s page' };
+  assert.equal(line(net, { dealer: ada }), 'Ada’s page turns the flop');
+  assert.match(line(net, { dealer: ada, now: net.lastTs + 6000 }), /^Waiting for Ada’s page to turn the flop · the hand is cancelled in 24 s if it doesn’t$/);
+  assert.equal(line(net, { dealer: ada, now: net.lastTs + 6000, presence: (p) => (p === A ? 'away' : 'here') }),
+    'Waiting for Ada’s page to turn the flop: it’s in the background · the hand is cancelled in 24 s if it doesn’t');
+  net = toShowdown(net, deck, salts);
+  assert.ok(net.hand.showdown);
+  assert.match(line(net, { me: 0, now: net.hand.endTs + 6000 }), /^Waiting for you and Bo to press Next hand · 14 s$/);
+  net = must(net, { t: 'ready', no: h.no, seat: 0 }, at(A));
+  assert.match(line(net, { me: 0, now: net.hand.endTs + 6000 }), /^Waiting for Bo to press Next hand · 14 s$/);
+  // Bo isn't here: not waited for
+  assert.match(line(net, { me: 0, presence: (p) => (p === B ? 'away' : 'here') }), /^Next hand in \d+ s/);
+});
+
+test('status: the showdown, a hand won by folds, a cancelled hand, catching up, reconnecting', () => {
+  let { net } = deal(setup());
+  const h = net.table.hand;
+  const folder = h.toAct;
+  net = must(net, { t: 'act', no: h.no, seat: folder, move: 'fold' }, at(folder === 0 ? A : B));
+  const winner = folder === 0 ? 3 : 0;
+  assert.match(line(net, { me: folder }), new RegExp(`^${net.table.seats[winner].name} wins \\d+ · next hand in \\d+ s$`));
+  assert.match(line(net, { me: winner }), /^You win \d+ · next hand in \d+ s$/);
+  ({ net } = deal(net));
+  const g = net.table.hand;
+  net = must(net, { t: 'act', no: g.no, seat: g.toAct, move: 'call' }, at(g.toAct === 0 ? A : B));
+  const m = net.table.hand.toAct;
+  net = must(net, { t: 'act', no: g.no, seat: m, move: 'check' }, at(m === 0 ? A : B));
+  net = must(net, { t: 'void', no: g.no }, { pid: B, ts: net.lastTs + VOID_MS });
+  assert.match(line(net), /^Hand cancelled: the dealing page went quiet, so every bet went back · next hand in \d+ s$/);
+  assert.equal(line(net, { catching: true }), 'Catching up…');
+  assert.equal(line(net, { connected: false }), 'Reconnecting to the server…');
+  // Every status has its countdown out of the key
+  const r = statusLine({ net, me: 0, screen: false, presence: () => 'here', now: net.lastTs, connected: true, dealer: { pid: A, label: 'your page' } });
+  assert.ok(!/\d+ s/.test(r.key));
+});
+
+test('status: a showdown being turned up', () => {
+  let { net, deck, salts } = deal(setup());
+  // Play to the river's last check, so the next op is the showdown's
+  const owner = (s) => (s === 0 ? A : B);
+  for (let guard = 0; guard < 40; guard++) {
+    const h = net.table.hand;
+    if (h.phase === 'showdown' || h.phase === 'done') break;
+    const pl = places(net.hand.order);
+    if (h.phase === 'bet') net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: legalMoves(net.table, h.toAct).check ? 'check' : 'call' }, at(owner(h.toAct)));
+    else { const want = pl.board[h.board.length === 0 ? 0 : h.board.length - 2]; net = must(net, { t: 'board', no: h.no, cards: want.map((p) => deck[p]), salts: want.map((p) => salts[p]) }, at(A)); }
+  }
+  assert.equal(net.table.hand.phase, 'showdown');
+  assert.equal(line(net, { dealer: { pid: A, label: 'Ada’s page' } }), 'Showdown: Ada’s page turns the hands up');
 });

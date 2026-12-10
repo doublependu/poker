@@ -2,7 +2,10 @@
 // the dealer button and each pillow. White cards on a cream carpet need them to stand out. A card's blob spreads and fades as it rises,
 // which shows how high it floats. One draw call, refreshed only on frames where something moved.
 
-import { InstancedMesh, PlaneGeometry, ShaderMaterial, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, DynamicDrawUsage } from 'three';
+import {
+  InstancedMesh, PlaneGeometry, ShaderMaterial, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, DynamicDrawUsage, CustomBlending,
+  SrcAlphaFactor, OneMinusSrcAlphaFactor, AddEquation
+} from 'three';
 import { FELT_Y, CARD_W, CARD_H, CHIP_R } from './layout.js';
 
 const CAPACITY = 52 + 24 + 1 + 24;
@@ -26,8 +29,14 @@ export class Blobs {
     this.params = new InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3);
     this.params.setUsage(DynamicDrawUsage);
     geometry.setAttribute('iBlob', this.params);
+    // Blended, but drawn with the opaque things: after the carpet (render order -2) and before whatever lies on it, so it can only
+    // darken the carpet. As a transparent thing it came after the cards, and a card lying on the carpet wore its own blob on its face.
     const material = new ShaderMaterial({
-      transparent: true,
+      transparent: false,
+      blending: CustomBlending,
+      blendEquation: AddEquation,
+      blendSrc: SrcAlphaFactor,
+      blendDst: OneMinusSrcAlphaFactor,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,

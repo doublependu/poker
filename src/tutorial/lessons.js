@@ -9,7 +9,7 @@ import { CATEGORIES } from '../poker/evaluate.js';
 /** Asks until the right answer; `why` is said after */
 async function quiz(L, question, options, right, why, wrongText = 'Not that one. Have another look.') {
   for (;;) {
-    const i = await L.ask(question, options);
+    const i = await L.ask(question, options, { right });
     if (i === right) {
       await L.say(['Right!', ...(Array.isArray(why) ? why : [why])]);
       return;

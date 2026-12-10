@@ -85,8 +85,8 @@ export class SeatLabels {
     if (info.color) el.style.setProperty('--seat', info.color);
   }
 
-  /** The action clock: a bar that empties over `seconds` */
-  setClock(seat, seconds) {
+  /** The action clock: a bar that stays full for `delay` seconds, then empties over `seconds` */
+  setClock(seat, seconds, delay = 0) {
     for (const el of this.seats) el.querySelector('.clock i').style.transition = 'none';
     this.seats.forEach((el, s) => {
       const bar = el.querySelector('.clock i');
@@ -96,7 +96,7 @@ export class SeatLabels {
     if (seat < 0 || !seconds) return;
     const bar = this.seats[seat].querySelector('.clock i');
     void bar.offsetWidth;
-    bar.style.transition = `transform ${seconds}s linear`;
+    bar.style.transition = `transform ${seconds}s linear ${Math.max(0, delay)}s`;
     bar.style.transform = 'scaleX(0)';
   }
 
@@ -118,10 +118,56 @@ export class SeatLabels {
     this.board.replaceChildren(...cards.map((c) => miniCard(c, marked?.has(c))));
     this.board.setAttribute('aria-label', `Board: ${cards.map(cardWords).join(', ')}`);
     this.board.hidden = !(cards.length && this.smallBoard);
+    this.placeBoard();
+  }
+
+  /**
+   * The flat board over the table's, moved as far as it takes to stay on screen and off your plate. It's wider than the cards it stands
+   * for, and when the camera frames a showdown the board's middle can sit near an edge, or just above your cards, by your plate.
+   */
+  placeBoard() {
+    const at = this.boardAt;
+    if (!at || this.board.hidden) return;
+    const hw = this.board.offsetWidth / 2, hh = this.board.offsetHeight / 2, pad = 6, width = this.stage.width;
+    const fit = width > 2 * (hw + pad);
+    let x = fit ? Math.min(width - pad - hw, Math.max(pad + hw, at.px)) : at.px;
+    let y = at.py;
+    // Your plate (fixed at the bottom left on a phone): the board goes right of it, or above it where there's no room
+    const mine = this.seats[this.me];
+    if (mine?.classList.contains('mine') && !mine.hidden) {
+      const o = this.root.getBoundingClientRect(), m = mine.getBoundingClientRect();
+      const top = m.top - o.top, bottom = m.bottom - o.top, right = m.right - o.left;
+      if (m.width && y + hh > top - pad && y - hh < bottom + pad && x - hw < right + pad) {
+        if (right + pad + 2 * hw + pad <= width) x = right + pad + hw;
+        else y = top - pad - hh;
+      }
+    }
+    this.board.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+  }
+
+  /**
+   * What plates keep clear of, in the labels' coordinates: the p3p2 badge in a room (while it's the small pill in the corner, not its
+   * open panel), which pushes a plate down, and the dock (the status line and the action bar), which pushes it up
+   */
+  keepOut() {
+    const o = this.root.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+    const box = (r, push) => ({ left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top, push });
+    const out = [];
+    const badge = document.querySelector('p3p2-panel')?.getBoundingClientRect();
+    if (badge?.width && badge.height < 90 && badge.width < 240) out.push(box(badge, 'down'));
+    for (const el of document.querySelectorAll('.dock > :not([hidden])')) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) out.push(box(r, 'up'));
+    }
+    return out;
   }
 
   place() {
     const { camera, width, height } = this.stage;
+    // The dock grows and shrinks as the status line and the action bar come and go: plates move with it
+    const dock = !this.dockSeen && typeof ResizeObserver === 'function' && document.querySelector('.dock');
+    if (dock) { this.dockSeen = true; new ResizeObserver(() => this.place()).observe(dock); }
+    const keepOut = this.keepOut();
     const put = (el, x, y, z) => {
       v.set(x, y, z).project(camera);
       const px = (v.x * 0.5 + 0.5) * width, py = (-v.y * 0.5 + 0.5) * height;
@@ -152,6 +198,13 @@ export class SeatLabels {
           const mine = this.seats[this.me]?.getBoundingClientRect?.();
           if (mine?.width && cx < mine.right + 46 && cy > mine.top - 26) cy = mine.top - 28;
         }
+        // Every plate clear of the p3p2 badge (moved down below it) and of the dock (moved up above it)
+        if (keepOut.length && !el.hidden) {
+          const hw = el.offsetWidth / 2, hh = el.offsetHeight / 2, pad = 6;
+          for (const k of keepOut) {
+            if (cx - hw < k.right + pad && cx + hw > k.left - pad && cy - hh < k.bottom + pad && cy + hh > k.top - pad) cy = k.push === 'down' ? k.bottom + pad + hh : k.top - pad - hh;
+          }
+        }
         el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) translate(-50%, -50%)`;
         if (zoomed && off) el.style.setProperty('--arrow', `${Math.atan2(py - cy, px - cx).toFixed(3)}rad`);
       }
@@ -167,8 +220,9 @@ export class SeatLabels {
     v.set(mid, FELT_Y, BOARD.z + half).project(camera);
     this.indexPx = Math.abs(v.y - y1) * 0.5 * height * INDEX_SHARE;
     this.smallBoard = this.indexPx < SMALL_INDEX_PX;
-    put(this.board, BOARD.x0 + BOARD.dx * 2, FELT_Y, BOARD.z);
+    this.boardAt = put(this.board, BOARD.x0 + BOARD.dx * 2, FELT_Y, BOARD.z);
     this.root.classList.toggle('small-board', this.smallBoard);
     this.board.hidden = !(this.boardCards.length && this.smallBoard);
+    this.placeBoard();
   }
 }

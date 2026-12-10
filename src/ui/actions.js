@@ -1,14 +1,18 @@
 // The action bar: Fold / Check or Call n / Bet or Raise to n, a slider with ½ pot, ⅔ pot, pot and all-in presets, and while you wait,
 // pre-actions (check/fold, call any). Keys: F folds, C checks or calls, R raises, arrows or the wheel adjust, Enter confirms. After a
-// showdown the same place holds the result card: who won what, your result, Next hand (Enter, Space or N) and, with hints, Why?.
+// showdown the same place holds the result card: who won what, your result, Next hand (Enter, Space or N) and, with hints, Why?. In a room
+// the status line sits on top of the bar, at its width, and in its place when the bar is empty.
 
 import { h } from './dom.js';
 import { chipsText } from './labels.js';
 
 export class ActionBar {
   constructor(root) {
+    this.dock = h('div', { class: 'dock' });
+    this.statusEl = h('div', { class: 'status-line', hidden: true, 'data-status': '' });
     this.el = h('div', { class: 'actions', hidden: true, role: 'group', 'aria-label': 'Your action' });
-    root.append(this.el);
+    this.dock.append(this.statusEl, this.el);
+    root.append(this.dock);
     this.resolve = null;
     this.pre = null;
     this.legal = null;
@@ -19,6 +23,20 @@ export class ActionBar {
       e.preventDefault();
       this.nudge(e.deltaY < 0 ? 1 : -1);
     }, { passive: false });
+  }
+
+  get mode() { return this._mode; }
+
+  set mode(m) {
+    this._mode = m;
+    this.dock.dataset.mode = m ?? '';
+  }
+
+  /** The room's status line (null hides it); `screen`: larger, at the bottom centre, for the table screen */
+  setStatus(text, { screen = false } = {}) {
+    this.statusEl.hidden = !text;
+    if (text && this.statusEl.textContent !== text) this.statusEl.textContent = text;
+    this.dock.classList.toggle('table-screen', !!text && screen);
   }
 
   hide() {

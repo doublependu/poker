@@ -1,5 +1,7 @@
 // The shuffle shows on a stand-in deck with a stepped clock: every show, in every mode, ends with every card squared on the deck spot,
-// face down and unbent, as a permutation of the 52, and no pose is ever NaN along the way.
+// face down and unbent, as a permutation of the 52, and no pose is ever NaN along the way. And no card ever passes through another
+// (tests/crossings.mjs, every frame): no cuts, no pass-throughs, no parallel cards closer than 90% of a card's thickness, in every show,
+// with and without bend and a stage, from a squared deck and from the table at the end of a hand, in Quick and Off, and skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3, Quaternion, Euler } from 'three';
@@ -12,6 +14,7 @@ const { shuffleShow, SHOWS, SHUFFLE_GROUP } = await import('../src/cards/shuffle
 const { stageFrame } = await import('../src/cards/choreo.js');
 const { DECK, FELT_Y, CARD_T, BACK_LAYER } = await import('../src/table/layout.js');
 const { seededRng } = await import('../src/poker/deck.js');
+const { CrossingWatch, squaredPoses, endOfHandPoses, StandInDeck } = await import('./crossings.mjs');
 
 const UP = new Vector3(0, 1, 0);
 
@@ -116,4 +119,75 @@ test('the riffle sounds a grain per clump and snaps once when it squares', async
   const r = await run({ show: 'riffle', mode: 'full', quality: QUALITY, stage });
   assert.ok(r.fx.counts.grain >= 15 && r.fx.counts.grain <= 52, `grains: ${r.fx.counts.grain}`);
   assert.equal(r.fx.snaps, 1, 'one ripple-and-sparks snap, when the halves meet');
+});
+
+/**
+ * Runs a show on a stand-in deck from `start`, checking every frame for crossings; `skipAt`: a tap that skips it. After a skip the cards
+ * jump rather than move, so from then on each frame is checked alone (cuts and cards too close), not against the one before.
+ */
+async function crossings(options, { start = 'squared', skipAt = Infinity } = {}) {
+  const { poses, order } = start === 'squared' ? { poses: squaredPoses(), order: [...Array(52).keys()] } : endOfHandPoses({ mine: start === 'table-low' ? 'low' : 'held' });
+  const deck = new StandInDeck(poses);
+  const watch = new CrossingWatch({ bendOn: !!options.quality?.bend });
+  let done = false;
+  const show = shuffleShow(deck, order, { ...options, rng: seededRng(options.seed ?? 'show') }).then(() => { done = true; });
+  let seconds = 0;
+  watch.look(poses, 0);
+  while (!done && seconds < 30) {
+    await new Promise((r) => setImmediate(r));
+    fakeMs += 1000 / 60;
+    seconds += 1 / 60;
+    if (seconds >= skipAt) { finish(SHUFFLE_GROUP); skipAt = -1; }
+    tick(fakeMs / 1000);
+    if (skipAt < 0) watch.prev = new Map();
+    watch.look(poses, seconds);
+  }
+  await show;
+  resume(SHUFFLE_GROUP);
+  return watch.report();
+}
+
+const LOW = { bend: false, edgeLight: false };
+const bad = (r) => r.cuts + r.close + r.passes > 0;
+const say = (label, r) => `${label}: ${r.cuts} cuts, ${r.close} too close, ${r.passes} pass-throughs (${r.examples.slice(0, 2).join('; ')})`;
+
+test('no card passes through another in any show, at High or Low, with or without a stage, from a squared deck or a table', async () => {
+  const failures = [];
+  for (const show of SHOWS) {
+    for (const [q, quality] of [['high', QUALITY], ['low', LOW]]) {
+      for (const [where, st] of [['stage', stage], ['carpet', null]]) {
+        for (const start of ['squared', 'table', 'table-low']) {
+          for (const seed of ['show', 'second']) {
+            const r = await crossings({ show, mode: 'full', quality, stage: st, seed }, { start });
+            if (bad(r)) failures.push(say(`${show} ${q} ${where} from ${start} (${seed})`, r));
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('no card passes through another in Quick or Off', async () => {
+  const failures = [];
+  for (const mode of ['quick', 'off']) {
+    for (const start of ['squared', 'table', 'table-low']) {
+      for (const seed of ['show', 'second', 'third']) {
+        const r = await crossings({ mode, quality: QUALITY, stage, seed }, { start });
+        if (bad(r)) failures.push(say(`${mode} from ${start} (${seed})`, r));
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('no card passes through another when a show is skipped', async () => {
+  const failures = [];
+  for (const show of SHOWS) {
+    for (const skipAt of [0.3, 0.9, 1.6, 3]) {
+      const r = await crossings({ show, mode: 'full', quality: QUALITY, stage }, { start: 'table', skipAt });
+      if (bad(r)) failures.push(say(`${show} skipped at ${skipAt} s`, r));
+    }
+  }
+  assert.deepEqual(failures, []);
 });

@@ -46,7 +46,7 @@ export async function runDrills(L) {
     const right = spot.outs.length;
     const opts = choices(right, rng);
     const cards = spot.board.length === 3 ? 2 : 1;
-    const i = await L.ask([`Spot ${r + 1} of ${ROUNDS}: you have ${describe(evaluate([...spot.hole, ...spot.board])).toLowerCase()}. How many outs?`], opts.map(String));
+    const i = await L.ask([`Spot ${r + 1} of ${ROUNDS}: you have ${describe(evaluate([...spot.hole, ...spot.board])).toLowerCase()}. How many outs?`], opts.map(String), { right: opts.indexOf(right) });
     const ok = opts[i] === right;
     if (ok) score++;
     const by = {};
