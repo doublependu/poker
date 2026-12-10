@@ -380,7 +380,9 @@ async function roomA(invite) {
 async function roomB(invite) {
   const tv = await profile('Table', 2);
   await openPage(tv, invite);
-  await clickText(tv, 'This screen is the table (deals, doesn’t play)');
+  // This screen is the table, from the pause menu
+  await tv.page.keyboard.press('Escape');
+  await tv.page.locator('[data-go="screen"]').click({ timeout: 3000 });
   await tv.page.waitForFunction(() => window.__poker.state().game?.screen, null, { timeout: 10000 });
   const players = [];
   for (const who of ['Ada', 'Bo', 'Cy']) {

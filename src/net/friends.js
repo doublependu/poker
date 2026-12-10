@@ -32,7 +32,7 @@ export function openFriends(app) {
     h('div', { class: 'setting' }, h('label', {}, 'Robots in empty seats'), choice('robots', [[0, 'None'], [1, '1'], [2, '2'], [3, '3']], s.robots)),
     h('div', { class: 'setting' }, h('label', {}, 'Rebuy when broke'), choice('rebuy', [[true, 'Yes'], [false, 'No']], s.rebuy)),
     h('h3', {}, 'Who deals'),
-    h('p', { class: 'note' }, 'Whoever opens the room deals from their own page while they play: nobody needs a second screen. Any player can take over with Deal from my page, and a TV or tablet can be the table instead. The game never shows the deck on the dealing page, but a browser’s developer tools could, so use a table screen if that matters. Every card is promised in advance with a hash that the other pages check, and each player’s cards are sealed so only they can read them, even on the server.'),
+    h('p', { class: 'note' }, 'Whoever opens the room deals from their own page while they play: nobody needs a second screen. Any player can take over with Deal from my page, and a TV or tablet can be the table instead (This screen is the table, in the pause menu). The game never shows the deck on the dealing page, but a browser’s developer tools could, so use a table screen if that matters. Every card is promised in advance with a hash that the other pages check, and each player’s cards are sealed so only they can read them, even on the server.'),
     secure ? null : h('p', { class: 'note' }, 'This page isn’t on a secure (https) address, so it can’t seal cards: open the game’s https site to play in a room.'),
     h('div', { class: 'row end', style: { marginTop: '10px' } },
       h('button', { class: 'chip-btn', onclick: () => app.terms(true) }, 'Terms'),

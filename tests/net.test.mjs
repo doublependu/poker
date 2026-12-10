@@ -138,6 +138,28 @@ test('a player or the table screen can ask to deal; only they can stop', () => {
   assert.equal(net.dealer, T);
 });
 
+test('the table screen can take a seat: it stops being the table, and the hand it deals goes on', () => {
+  let net = setup();
+  net = must(net, { t: 'screen' }, at(T));
+  assert.ok(netApply(net, { t: 'screen' }, at(A)).error, 'a seated player can’t be the table');
+  const { net: dealt, deck, salts } = deal(net, T);
+  net = dealt;
+  const h = net.table.hand;
+  // Mid-hand: it sits out this hand and plays from the next
+  net = must(net, { t: 'seat', seat: 5, name: 'Tia' }, at(T));
+  assert.equal(net.screen, null);
+  assert.equal(seatOf(net, T), 5);
+  assert.ok(!net.table.hand.inHand[5]);
+  assert.ok(netApply(net, { t: 'screen' }, at(T)).error, 'seated now: it can’t be the table again without leaving');
+  // Still this hand's dealer: it turns the flop
+  net = must(net, { t: 'act', no: h.no, seat: h.toAct, move: 'call' }, at(h.toAct === 0 ? A : B));
+  const n = net.table.hand.toAct;
+  net = must(net, { t: 'act', no: h.no, seat: n, move: 'check' }, at(n === 0 ? A : B));
+  const flop = places(net.hand.order).board[0];
+  net = must(net, { t: 'board', no: h.no, cards: flop.map((p) => deck[p]), salts: flop.map((p) => salts[p]) }, at(T));
+  assert.equal(net.table.hand.board.length, 3);
+});
+
 test('a hand that waits on a quiet dealer can be voided, and every chip goes back', () => {
   let { net } = deal(setup());
   const h = net.table.hand;

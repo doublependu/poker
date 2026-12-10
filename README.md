@@ -55,11 +55,12 @@ Rooms need a p3p2 server: a free temporary one at [hub.p3p2.me](https://hub.p3p2
 [your own](https://maize.live/setup-p3p2.html). Its owner makes a room for the game's address and shares the invite link or QR code.
 One page deals each hand: the table screen if there is one, else the player who pressed **Deal from my page** (in the pause
 menu), else whoever opened the room, else anyone who's here. Nobody needs a second screen. The deal is checkable but the dealing
-page could see the deck through developer tools, so use a table screen when it matters. A status line above the buttons always
-says what the table is waiting for and who deals ("Bo to act · 14 s", "Waiting for Ada to deal: it’s in the background"),
-and a page that was in the background catches up at once rather than replaying what it missed. After a showdown the room waits
-until everyone who's here has pressed Next hand, or 20 seconds. Pages on an older version of the game can't join a room with
-newer ones (the room's op version is 3).
+page could see the deck through developer tools, so use a table screen when it matters: **This screen is the table**, in the
+pause menu of a page that hasn't sat down. The table can take a seat later, and another page deals from the next hand. A status
+line above the buttons always says what the table is waiting for and who deals ("Bo to act · 14 s", "Waiting for Ada to deal:
+it’s in the background"), and a page that was in the background catches up at once rather than replaying what it missed. After a
+showdown the room waits until everyone who's here has pressed Next hand, or 20 seconds. Pages on an older version of the game can't
+join a room with newer ones (the room's op version is 4).
 
 ## Deploy
 

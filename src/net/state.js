@@ -3,7 +3,8 @@
 // alike. Pure, so the tests run it in Node.
 //
 // Ops ({ t, … }; `pid` and `ts` come from the log entry: the sender's player id and the server's time):
-//   seat { seat, name }            take an empty seat with the room's buy-in
+//   seat { seat, name }            take an empty seat with the room's buy-in. The table screen that sits stops being the table; a hand
+//                                  it's dealing goes on, and the next hand has another dealer
 //   leave { seat }                 your own seat
 //   bot { seat, robot }            a robot in an empty seat (up to the room's number)
 //   go / stop                      deal hands, or stop after this one
@@ -30,7 +31,7 @@ import { dealOrder } from '../poker/dealer.js';
 import { opens } from './commit.js';
 import { ROBOTS } from '../bots/personalities.js';
 
-export const OP_VERSION = '3';
+export const OP_VERSION = '4';
 export const VOID_MS = 30000;
 export const BETWEEN_MS = 4500;
 export const READY_MS = 20000;
@@ -124,10 +125,10 @@ export function netApply(prev, op, entry) {
       if (!Number.isInteger(seat) || seat < 0 || seat > 5) return fail('no such seat');
       if (net.table.seats[seat]) return fail('taken');
       if (seatOf(net, pid) >= 0) return fail('already seated');
-      if (net.screen === pid) return fail('the table can’t sit');
       const name = String(op.name ?? 'Player').replace(/[^\p{L}\p{N} .\-_']/gu, '').slice(0, 16) || 'Player';
       error = run({ type: 'sit', seat, name, stack: net.settings.buyIn, kind: 'human', id: pid });
       if (!error) net.owners[seat] = pid;
+      if (!error && net.screen === pid) net.screen = null;
       break;
     }
     case 'leave':

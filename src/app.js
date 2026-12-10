@@ -311,8 +311,8 @@ class App {
     this.game?.pause?.();
     this.view.skipShuffle();
     const leaveText = this.game?.mode === 'sng' ? 'Leave (forfeit)' : this.game?.mode === 'lesson' || this.game?.practice ? 'Leave the lesson' : 'Leave table';
-    // A room's own items: Deal from my page
-    const extra = (this.game?.pauseItems?.() ?? []).map(([label, fn, note]) => h('button', { class: 'big', 'data-go': 'deal-here', onclick: () => { fn(); this.resume(); } },
+    // A room's own items: Deal from my page, Take a seat, This screen is the table
+    const extra = (this.game?.pauseItems?.() ?? []).map(([label, fn, note, go]) => h('button', { class: 'big', 'data-go': go, onclick: () => { fn(); this.resume(); } },
       h('span', {}, h('b', {}, label), note ? h('small', {}, note) : null)));
     this.show('paused', h('div', { class: 'box' },
       this.header('Paused', online ? 'The table keeps playing while you’re here: your clock still runs.' : 'The robots will wait.'),

@@ -173,6 +173,12 @@ export class Presenter {
           this.lastAction = {};
           announce('Hand cancelled: every bet goes back');
           break;
+        case 'sit':
+        case 'leave':
+        case 'rebuy':
+          // Someone sat down, left or bought in again: their pile, which nothing else sets until a hand ends
+          this.view.syncStack(e.seat, state);
+          break;
         default:
           break;
       }

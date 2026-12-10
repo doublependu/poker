@@ -796,6 +796,12 @@ export class TableView {
   }
 
   // --- chips ---
+  /** One seat's stack pile, from the state */
+  syncStack(s, state) {
+    const p = state.seats[s];
+    this.chips.setPile(`stack:${s}`, { ...xz(SPOTS.stack(s)), amount: p ? p.stack : 0 });
+  }
+
   syncChips(state) {
     const h = state.hand;
     for (let s = 0; s < SEATS; s++) {

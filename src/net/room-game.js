@@ -116,7 +116,9 @@ export class RoomGame {
     if (seat !== this.mySeat || (op.t === 'screen' && entry.pid === this.pid)) { this.relayout(); return; }
     // Someone else sat down or left, or a robot joined: the cushions' colours
     if (op.t === 'seat' || op.t === 'leave' || op.t === 'bot') this.names();
-    this.present(r.events, before.table, this.net.table);
+    // Sitting down has no event of its own: one for the presenter, which draws the newcomer's chips
+    const sat = op.t === 'seat' || op.t === 'bot';
+    this.present(sat ? [...r.events, { type: 'sit', seat: op.seat }] : r.events, before.table, this.net.table);
     this.changed();
   }
 
@@ -236,7 +238,13 @@ export class RoomGame {
     const buttons = canReady ? null : rebuy ? [[`Rebuy ${chipsText(this.net.settings.buyIn)}`, 'rebuy', true]] : [];
     const pending = this.app.actions.showResult({ lines, delta, why: settings.hints ? why : null, buttons, note: this.waitText() });
     pending.then((v) => {
-      if (v === 'rebuy') { this.room.log.submit({ t: 'rebuy', seat: this.mySeat }); return; }
+      if (v === 'rebuy') {
+        // Rebuy stands in for Next hand: the next hand waits for those who have chips and haven't pressed it
+        this.room.log.submit({ t: 'rebuy', seat: this.mySeat });
+        this.sendReady(h.no);
+        this.changed();
+        return;
+      }
       if (v !== 'next') return;
       // The card goes; the status line says who the table still waits for
       this.sendReady(h.no);
@@ -534,7 +542,7 @@ export class RoomGame {
   get state() { return this.net.table; }
   get me() { return this.mySeat; }
 
-  /** The buttons between hands: a seat, the table screen, deal, rebuy, back */
+  /** The buttons between hands: a seat, deal, rebuy, back. Becoming the table screen is in the pause menu. */
   controls() {
     const a = this.app.actions;
     const t = this.net.table, h = t.hand, live = h && h.phase !== 'done';
@@ -542,13 +550,16 @@ export class RoomGame {
     if (a.mode === 'pre' && !inHand) a.clearPre();
     if (a.mode === 'turn' || a.mode === 'pre' || a.mode === 'result') return;
     const me = this.mySeat >= 0 ? t.seats[this.mySeat] : null;
+    const free = t.seats.some((p) => !p);
     const buttons = [];
     if (this.net.screen === this.pid) {
-      if (!this.net.running) buttons.push(['Deal', () => this.room.log.submit({ t: 'go' }), true]);
+      // The table can sit down too (also in the pause menu, while hands are being dealt)
+      if (!this.net.running) {
+        buttons.push(['Deal', () => this.room.log.submit({ t: 'go' }), true]);
+        if (free) buttons.push(['Take a seat', () => this.sit(), false]);
+      }
     } else if (this.mySeat < 0) {
-      const empty = t.seats.findIndex((p) => !p);
-      if (empty >= 0) buttons.push(['Take a seat', () => this.room.log.submit({ t: 'seat', seat: empty, name: this.room.self.name }), true]);
-      if (!this.net.screen) buttons.push(['This screen is the table (deals, doesn’t play)', () => this.room.log.submit({ t: 'screen' }), false]);
+      if (free) buttons.push(['Take a seat', () => this.sit(), true]);
     } else if (me && me.stack === 0 && !(live && h.inHand[this.mySeat])) {
       if (this.net.settings.rebuy) buttons.push([`Rebuy ${chipsText(this.net.settings.buyIn)}`, () => this.room.log.submit({ t: 'rebuy', seat: this.mySeat }), true]);
     } else if (me?.out) {
@@ -566,6 +577,13 @@ export class RoomGame {
     else if (a.mode === 'buttons') a.hide();
   }
 
+  /** Sit in the first empty seat. The table screen that sits stops being the table, and plays from the next hand. */
+  sit() {
+    const seat = this.net.table.seats.findIndex((p) => !p);
+    if (seat < 0 || this.mySeat >= 0) return;
+    this.room.log.submit({ t: 'seat', seat, name: this.room.self.name });
+  }
+
   /** Deal from my page: offered to a seated player (or the table screen) while another page deals */
   canDealHere() {
     if (this.mySeat < 0 && this.net.screen !== this.pid) return false;
@@ -578,9 +596,21 @@ export class RoomGame {
     toast('Your page deals from the next hand. The game never shows you the deck, though your browser’s developer tools could.', 5);
   }
 
-  /** Extra buttons for the pause menu: [label, action, note] */
+  /** Extra buttons for the pause menu: [label, action, note, data-go] */
   pauseItems() {
-    return this.canDealHere() ? [['Deal from my page', () => this.dealHere(), 'Your page holds the deck for each hand: the game never shows it, though your browser’s developer tools could.']] : [];
+    const items = [];
+    const free = this.net.table.seats.some((p) => !p);
+    if (this.canDealHere()) {
+      items.push(['Deal from my page', () => this.dealHere(), 'Your page holds the deck for each hand: the game never shows it, though your browser’s developer tools could.', 'deal-here']);
+    }
+    if (this.net.screen === this.pid && free) {
+      items.push(['Take a seat', () => this.sit(), 'This screen stops being the table and plays from the next hand.', 'sit']);
+    }
+    if (this.mySeat < 0 && !this.net.screen) {
+      items.push(['This screen is the table', () => this.room.log.submit({ t: 'screen' }),
+        'For a TV or tablet everyone can see: it deals every hand and doesn’t play. Nobody needs one: whoever opened the room deals while they play.', 'screen']);
+    }
+    return items;
   }
 
   closed(reason) {
